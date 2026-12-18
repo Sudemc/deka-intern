@@ -1,0 +1,41 @@
+/* Alpha 3.6: only side panel readability and the existing layer context menu. */
+.workspace>.left,.workspace>.right{background:#4a4f53!important;border-color:#64696d!important;font-family:"Segoe UI",Arial,sans-serif!important}
+.left .dockTitle,.left .layerSourceHeader,.left .layerRoleHeader{background:#50565a!important;border-color:#676d71!important;color:#f4f6f7!important}
+.left .layerList,.left .layerRoleGroup,.left .layerRoleBody,.left .layerSourceGroup,.left .layerSourceBody{background:#41464a!important;scrollbar-color:#858d91 #41464a!important;border-color:#62686c!important}
+.left .layerRow,.left .layerSourceBody .layerRow{background:#41464a!important;border-bottom-color:#5b6266!important;min-height:46px!important}
+.left .layerRow:hover,.left .layerSourceBody .layerRow:hover{background:#4b5356!important}
+.left .layerRow.active,.left .layerSourceBody .layerRow.active{background:#405e59!important;box-shadow:inset 3px 0 0 #65cbbb!important}
+.left .layerRoleHeader:hover{background:#5b6266!important}
+.left .layerName,.left .layerSourceBody .layerName{font:600 14px/1.25 "Segoe UI",Arial,sans-serif!important;color:#f6f8f9!important;cursor:text}
+.left .kind,.left .layerSourceBody .kind{font:400 12px/1.25 "Segoe UI",Arial,sans-serif!important;color:#e0e5e7!important}
+.left .layerRoleHeader b{font-size:12px!important;font-weight:600!important;letter-spacing:0!important}
+.left .layerRoleHeader small,.left .layerSourceHeader small,.left .layerSourceText span{font-size:10px!important;color:#e1e6e8!important}
+.left .layerRoleHeader em{font-size:10px!important;color:#d0f4ea!important}
+.left .layerSourceText b{font-size:13px!important;color:#f4f7f8!important}
+.left .layerOpacityControl{grid-template-columns:minmax(0,1fr) 32px!important}
+.left .layerOpacityControl output{font:600 11px/1.2 "Segoe UI",Arial,sans-serif!important;color:#edf2f3!important}
+.left .layerPanelControls,.left .panel{background:#4a4f53!important;border-color:#62686c!important}
+.left .layerSearch{background:#3b4145!important;border-color:#747d81!important;color:#e3e9eb!important}
+.left .layerSearch input{font-size:13px!important;color:#f4f6f7!important}
+.left .layerSearch input::placeholder{color:#c2ccd0!important;opacity:1}
+.left .layerRoleFilters button,.left .layerBtn,.left .layerVisibilityTools .btn{background:#555c60!important;border-color:#757d81!important;color:#f0f4f5!important}
+.left .layerRoleFilters button{font-size:11px!important;font-weight:600!important;padding-inline:1px!important}
+.left .layerRoleFilters button.active,.left .layerBtn.on,.left .layerBtn.active{background:#29675f!important;border-color:#75c9bc!important;color:#fff!important}
+.left .layerRoleFilters button:hover,.left .layerBtn:hover:not(:disabled),.left .layerVisibilityTools .btn:hover{background:#5b706b!important;color:#fff!important}
+.right #normalRightPanel .inspect,.right .viewerInspectorCard{background:#41464a!important;border-color:#656c70!important;color:#f0f4f5!important}
+.right #normalRightPanel .inspect h3{background:#50565a!important;border-color:#656c70!important;color:#f6f8f9!important;font-size:14px!important;font-weight:600!important}
+.right #normalRightPanel .inspect .kv,.right #normalRightPanel .inspect .workspaceNotice{border-color:#62696d!important}
+.right #normalRightPanel .inspect .kv span:first-child,.right #normalRightPanel .inspect .small,.right #normalRightPanel .inspect .workspaceNotice{color:#e0e6e8!important;font-size:12px!important}
+.right #normalRightPanel .inspect .kv span:last-child{color:#f5f7f8!important;font-size:13px!important;overflow-wrap:anywhere;min-width:0}
+.right #normalRightPanel .inspect .workspaceNotice.warn{color:#ffd0b5!important}.right #normalRightPanel .inspect .workspaceNotice.ok{color:#a5f3d2!important}
+.right .viewerInspectorIdentity small{font-size:11px!important;color:#a4e6da!important;letter-spacing:.03em!important}
+.right .viewerInspectorIdentity b{font-size:14px!important;font-weight:600!important;color:#f5f7f8!important}
+.right .viewerInspectorIdentity span,.right .viewerInspectorMetrics small{color:#e1e7e9!important;font-size:11px!important;letter-spacing:0!important}
+.right .viewerInspectorMetrics{background:#3b4044!important;border-color:#61686c!important}
+.right .viewerInspectorMetrics>div{border-right-color:#61686c!important;min-width:0;padding:8px 3px!important}
+.right .viewerInspectorMetrics b{font-size:13px!important;color:#f5f7f8!important}
+.right .viewerInspectorActions button{background:#555c60!important;border-color:#747d81!important;color:#f0f4f5!important;font-size:10px!important;padding:0 2px!important}
+.right .viewerInspectorActions button:hover{background:#526b65!important;color:#fff!important}
+.right .projectPackageDetails summary{font-size:12px!important;color:#eff3f4!important}
+#layerContext .ctxItem{font:400 13px/1.3 "Segoe UI",Arial,sans-serif!important}
+#layerContext .ctxItem:not(.disabled):hover{background:#e2f1ee!important}

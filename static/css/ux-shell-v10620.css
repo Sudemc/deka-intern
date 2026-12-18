@@ -1,0 +1,75 @@
+/* V10.6.20 — menu, shortcuts and localization shell. Viewer renderer untouched. */
+.menuItem .shortcutHint{margin-left:auto;color:#a3a6a5;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.shortcutModal{z-index:1400}.shortcutCard{width:min(780px,92vw);max-height:min(720px,88vh);display:flex;flex-direction:column;background:#1a1d1c;border:1px solid #294640;border-radius:12px;box-shadow:0 28px 80px #0009;color:#f5f8f7;overflow:hidden}.shortcutHead{display:flex;align-items:flex-start;justify-content:space-between;padding:20px 22px 14px;border-bottom:1px solid #203a35}.shortcutHead small{font-size:9px;letter-spacing:.13em;color:#8e9190}.shortcutHead h2{margin:3px 0 4px;font-size:18px}.shortcutHead p{margin:0;color:#b0b3b2;font-size:12px}.shortcutToolbar{display:flex;gap:10px;padding:12px 18px;border-bottom:1px solid #1c3530}.shortcutToolbar input{flex:1;background:#141716;border:1px solid #2c4a44;border-radius:7px;color:#f5f8f7;padding:9px 11px;outline:none}.shortcutToolbar button,.shortcutFoot button,.shortcutRow button{background:#132c27;border:1px solid #31554e;border-radius:7px;color:#f2f5f4;padding:8px 11px}.shortcutToolbar button:hover,.shortcutRow button:hover{border-color:#487e74}.shortcutList{overflow:auto;padding:8px 14px}.shortcutRow{display:grid;grid-template-columns:1fr 190px;align-items:center;gap:12px;padding:8px 6px;border-bottom:1px solid #2a2d2c}.shortcutRow span{display:flex;flex-direction:column;min-width:0}.shortcutRow b{font-size:12px;font-weight:650;color:#f5f8f7}.shortcutRow small{font:10px/1.35 ui-monospace,SFMono-Regular,Consolas,monospace;color:#828584}.shortcutRow button{font:11px ui-monospace,SFMono-Regular,Consolas,monospace;text-align:center}.shortcutRow button.capturing{outline:2px solid #3a9c89;color:#fff;background:#164239}.shortcutFoot{display:flex;align-items:center;gap:14px;padding:13px 18px;border-top:1px solid #203a35}.shortcutFoot small{flex:1;color:#a1a4a3;font-size:10.5px;line-height:1.45}.shortcutFoot .primary{background:#1d806c;border-color:#399683;color:white}.menuItem[data-lang].on>span:first-child:before{content:"✓";display:inline-block;width:16px;color:#5ebfab}
+
+/* V10.6.20 — global status-bar readability and close-control alignment. */
+.status{color:#a8b9cf!important}
+.statusBox label{
+  color:#a9bdd7!important;
+  font-size:9.5px!important;
+  font-weight:750!important;
+  letter-spacing:.045em!important;
+  text-shadow:0 1px 0 rgba(0,0,0,.22)
+}
+.statusBox b{color:#edf4fd!important;font-weight:750!important}
+.statusMetric{color:#a8bad2!important;font-weight:600!important}
+.statusMetric b{color:#edf4fd!important;font-weight:750!important}
+.statusLayoutBadge{color:#b8d2f7!important;border-color:#405a7c!important;background:#12243b!important}
+.rendererV2Status{color:#a6b9d0!important}
+#msg{color:#46e7b1!important}
+
+/* X glyphs vary vertically between fonts. Draw a centered icon instead. */
+.ardenixCloseButton{
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  padding:0!important;
+  line-height:1!important;
+  text-indent:-9999px!important;
+  overflow:hidden!important;
+  vertical-align:middle!important;
+}
+.ardenixCloseButton::before{
+  content:"";
+  display:block;
+  flex:0 0 12px;
+  width:12px;height:12px;
+  background:
+    linear-gradient(45deg,transparent 43%,currentColor 44%,currentColor 56%,transparent 57%),
+    linear-gradient(-45deg,transparent 43%,currentColor 44%,currentColor 56%,transparent 57%);
+}
+.modalCloseX.ardenixCloseButton{width:31px!important;height:31px!important}
+.shortcutHead .modalCloseX{flex:0 0 31px!important;margin:0!important}
+.shortcutFoot .primary{min-width:76px;text-align:center}
+
+/* Keep shortcut modal hierarchy readable in all languages. */
+.shortcutHead p,.shortcutFoot small{color:#b9bcbb!important}
+.shortcutRow small{color:#969998!important}
+.shortcutToolbar input::placeholder{color:#969998!important;opacity:1}
+
+
+/* V10.6.20 — global dialog/action button optical centering. */
+.modalBackdrop button,
+.shortcutCard button,
+.editToolsActions button,
+.licenseCenterFoot button,
+.upgradeFoot button,
+.reportSettings button{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  line-height:1!important;
+  box-sizing:border-box;
+}
+.shortcutFoot .primary,
+.shortcutToolbar button{
+  min-height:32px;
+  padding-top:0!important;
+  padding-bottom:0!important;
+}
+/* Keep icon-only close controls geometrically centered regardless of font metrics. */
+.modalCloseX.ardenixCloseButton,
+.ardenixCloseButton{
+  align-items:center!important;
+  justify-content:center!important;
+}

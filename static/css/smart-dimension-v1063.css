@@ -1,0 +1,139 @@
+/* Ardenix CAM Studio V10.6.3 — compact Smart Dimension workspace */
+body.measurementToolsOpen .measurementTray{
+  align-items:center;
+  gap:7px;
+  min-height:48px;
+  padding:6px 8px;
+  border-color:#39577f;
+  border-radius:10px;
+  background:linear-gradient(180deg,rgba(17,30,50,.985),rgba(10,19,34,.985));
+  box-shadow:0 14px 34px rgba(0,0,0,.48),0 0 0 1px rgba(83,145,255,.10) inset;
+}
+body.measurementToolsOpen .measurementTrayHead{
+  display:flex;
+  flex:0 0 auto;
+  flex-direction:column;
+  justify-content:center;
+  min-width:116px;
+  height:36px;
+  padding:0 9px 0 3px;
+  border-right:1px solid #314766;
+  line-height:1.05;
+}
+.measurementTrayHead b{color:#e7f2ff;font-size:11px;letter-spacing:.075em}
+.measurementTrayHead small{margin-top:5px;color:#62d4ff;font-size:8px;font-weight:800;letter-spacing:.05em}
+body.measurementToolsOpen .measurementTray .dimTools{gap:4px!important;margin:0!important}
+body.measurementToolsOpen .measurementTray .dimBtn{
+  position:relative;
+  display:grid!important;
+  grid-template-columns:20px auto;
+  grid-template-rows:20px 11px;
+  column-gap:4px;
+  align-items:center;
+  justify-content:start;
+  width:auto!important;
+  min-width:61px!important;
+  height:38px!important;
+  padding:2px 5px 2px 6px!important;
+  border-radius:6px!important;
+  overflow:visible!important;
+}
+body.measurementToolsOpen .measurementTray .dimBtn svg{grid-column:1;grid-row:1 / span 2;width:18px;height:18px}
+body.measurementToolsOpen .measurementTray .dimBtn span{grid-column:2;grid-row:1;color:inherit;font-size:10px;font-weight:800;line-height:1;white-space:nowrap}
+body.measurementToolsOpen .measurementTray .dimBtn kbd{
+  grid-column:2;grid-row:2;
+  justify-self:start;
+  color:#8ea4c5;
+  font:700 8px/1 ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+body.measurementToolsOpen .measurementTray .dimBtn.on kbd{color:#dceaff}
+body.measurementToolsOpen .measurementTray .dimBtn.on{box-shadow:0 0 0 1px rgba(147,197,253,.28) inset,0 4px 12px rgba(30,100,255,.24)}
+.smartSnapPanel{
+  display:flex;
+  flex:0 0 228px;
+  align-items:center;
+  gap:8px;
+  min-height:36px;
+  padding:0 9px;
+  border:1px solid #2b4362;
+  border-radius:7px;
+  background:#0b1627;
+}
+.smartSnapPanel b{max-width:184px;color:#91a8c8;font-size:9px;line-height:1.25;white-space:normal}
+.smartSnapPanel b.guide{color:#67e8f9}.smartSnapPanel b.active{color:#fde047}
+.snapLegend{position:relative;display:block;width:22px;height:24px;flex:0 0 22px}
+.snapLegend i{position:absolute;display:block;width:7px;height:7px;border:1.5px solid #22d3ee;background:rgba(34,211,238,.12)}
+.snapLegend .snapCenter{left:0;top:1px;border-radius:50%}
+.snapLegend .snapCorner{right:0;top:8px}
+.snapLegend .snapEdge{left:1px;bottom:0;transform:rotate(45deg)}
+body.measurementToolsOpen .measurementTray .dimStyleTools{gap:4px!important;min-width:max-content}
+.measurementTrayClose{
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  gap:5px;
+  height:32px;
+  padding:0 8px;
+  border:1px solid #405678;
+  border-radius:6px;
+  background:#152239;
+  color:#b8c7dc;
+  font-size:9px;
+  font-weight:800;
+  cursor:pointer;
+}
+.measurementTrayClose:hover{border-color:#6b8fc4;background:#1c3050;color:#fff}
+.measurementTrayClose kbd{padding:2px 4px;border:1px solid #536987;border-radius:3px;background:#0a1424;color:#d6e5fb;font:800 9px/1 ui-monospace,Consolas,monospace}
+@media(max-width:1500px){
+  body.measurementToolsOpen .measurementTrayHead{min-width:94px}
+  body.measurementToolsOpen .measurementTray .dimBtn{min-width:48px!important;grid-template-columns:18px auto;padding-left:4px!important}
+  body.measurementToolsOpen .measurementTray .dimBtn span{font-size:9px}
+  .smartSnapPanel{flex-basis:182px}.smartSnapPanel b{max-width:140px}
+}
+@media(max-width:1180px){
+  body.measurementToolsOpen .measurementTrayHead{display:none}
+  .smartSnapPanel{flex-basis:170px}
+  .measurementTrayClose span{display:none}
+}
+
+/* V10.6.3: keep the CAM toolbar icon-first. Names and shortcuts remain in
+   native button tooltips/aria labels, without taking canvas width. */
+body.measurementToolsOpen .measurementTray{
+  gap:5px;
+  min-height:40px;
+  padding:4px 6px;
+}
+body.measurementToolsOpen .measurementTrayHead,
+body.measurementToolsOpen .smartSnapPanel{display:none!important}
+body.measurementToolsOpen .measurementTray .dimTools{gap:3px!important}
+body.measurementToolsOpen .measurementTray .dimBtn{
+  display:inline-flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  width:34px!important;
+  min-width:34px!important;
+  height:32px!important;
+  padding:0!important;
+  border-radius:6px!important;
+}
+body.measurementToolsOpen .measurementTray .dimBtn svg{
+  width:19px!important;
+  height:19px!important;
+}
+body.measurementToolsOpen .measurementTray .dimBtn span,
+body.measurementToolsOpen .measurementTray .dimBtn kbd,
+body.measurementToolsOpen .measurementTray .dimStyleControl > span,
+body.measurementToolsOpen .measurementTray .dimColorControl > span{display:none!important}
+body.measurementToolsOpen .measurementTray .dimStyleTools{
+  height:32px!important;
+  padding-left:5px!important;
+}
+body.measurementToolsOpen .measurementTrayClose{
+  width:32px;
+  min-width:32px;
+  height:32px;
+  justify-content:center;
+  padding:0;
+}
+body.measurementToolsOpen .measurementTrayClose > *{display:none!important}
+body.measurementToolsOpen .measurementTrayClose::before{content:"×";font-size:19px;font-weight:700;line-height:1}

@@ -1,0 +1,63 @@
+/* Ardenix CAM Studio V9.8.7 — Compare role/orientation UI */
+.compareRoleEntry{margin:0 0 10px;padding:12px;border:1px solid #93b4ea;border-radius:10px;background:#edf4ff;color:#162238}
+.compareRoleEntryHead{display:flex;align-items:center;justify-content:space-between;gap:12px}.compareRoleEntryHead>div{display:grid;gap:3px}.compareRoleEntryHead b{font-size:13px}.compareRoleEntryHead span{font-size:11px;color:#536783}
+.compareSourceModeButtons{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.compareSourceModeButtons>button{display:grid;gap:3px;padding:10px 12px;text-align:left;border:1px solid #b7c7df;border-radius:8px;background:#fff;color:#22304a;cursor:pointer}.compareSourceModeButtons>button.active{border-color:#3f66e8;background:#e8efff;box-shadow:0 0 0 2px rgba(63,102,232,.12)}.compareSourceModeButtons b{font-size:12px}.compareSourceModeButtons span{font-size:10px;color:#60718d}
+.compareSourceTransformGrid,.compareRoleCards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}.compareSourceTransformGrid>div,.compareRoleCards>section{display:grid;gap:3px;padding:9px 11px;border-radius:8px;border:1px solid #c4d0e2;background:#fff}.compareSourceTransformGrid em,.compareRoleCards em{font-style:normal;font-size:9px;font-weight:900;letter-spacing:.07em}.compareSourceTransformGrid .reference em,.compareRoleCards .reference em{color:#d33232}.compareSourceTransformGrid .candidate em,.compareRoleCards .candidate em{color:#168447}.compareSourceTransformGrid span,.compareRoleCards span,.compareRoleCards small{font-size:10px;color:#62718a}
+.compareOrientationReview.v985{padding:0}.compareRoleOrientationHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px}.compareRoleOrientationHead h3{margin:0 0 3px}.compareRoleOrientationHead p{margin:0;color:#5f6f88}
+.compareAutoSuggest{display:flex;align-items:center;gap:10px;margin:10px 0;padding:11px 12px;border:1px solid #a9c2ea;border-radius:9px;background:#edf4ff}.compareAutoSuggest>div:not(.compareAutoSpinner){display:grid;gap:3px;flex:1}.compareAutoSuggest b{font-size:12px}.compareAutoSuggest span{font-size:10px;color:#596b86}.compareAutoSuggest em{font-size:9px;font-style:normal;font-weight:900;letter-spacing:.08em}.compareAutoSuggest.success{border-color:#79d49a;background:#ecfbf2}.compareAutoSuggest.success em{color:#087a37}.compareAutoSuggest.warning{border-color:#edc76b;background:#fff8df}.compareAutoSuggest.warning em{color:#a26500}.compareAutoSuggest.error{border-color:#ef9b9b;background:#fff0f0}.compareAutoSpinner{width:24px;height:24px;border:3px solid #bfd0f2;border-top-color:#315be8;border-radius:50%;animation:compareSpin .8s linear infinite}@keyframes compareSpin{to{transform:rotate(360deg)}}
+.compareOrientationWorkspace{display:grid;grid-template-columns:minmax(280px,.8fr) minmax(420px,1.2fr);gap:10px;margin-top:10px}.compareCandidateControls,.compareMiniOverlayCard{padding:11px;border:1px solid #c3cee0;border-radius:9px;background:#fff}.compareCandidateSummary{display:grid;gap:3px;margin-top:10px;padding:9px;border-radius:7px;background:#edf4ff;border:1px solid #c3d5f2}.compareCandidateSummary span{font-weight:800;color:#244fc5}.compareCandidateSummary small{color:#64748b}.compareMiniOverlayCard>div{display:grid;gap:2px}.compareMiniOverlayCard>div span,.compareMiniOverlayCard>small{font-size:10px;color:#62718a}.compareMiniOverlayCard canvas{display:block;width:100%;height:210px;margin:8px 0;border:1px solid #34445d;border-radius:7px;background:#07101d}
+#compareModal[data-mode="gerber"] .compareNav .btn,#compareModal[data-mode="gerber"] .compareRoleEntry .btn,#compareModal[data-mode="gerber"] .compareOrientationReview .btn{color:#25324a;background:#f8fafc;border-color:#aebdd4}#compareModal[data-mode="gerber"] .compareNav .btn:hover,#compareModal[data-mode="gerber"] .compareOrientationReview .btn:hover{background:#e8effa;color:#15213a}#compareModal[data-mode="gerber"] .compareNav .btn:disabled{color:#718096!important;background:#e8edf4!important;border-color:#c4cedc!important;opacity:1!important}
+@media(max-width:980px){.compareOrientationWorkspace,.compareSourceModeButtons,.compareSourceTransformGrid,.compareRoleCards{grid-template-columns:1fr}.compareRoleEntryHead,.compareRoleOrientationHead{align-items:stretch;flex-direction:column}}
+
+/* V9.8.7 — simplified Compare flow and mapping safety */
+.compareRoleEntry.compact{padding:9px 12px;margin-bottom:8px}
+.compareRoleCompactTop{display:flex;align-items:center;justify-content:space-between;gap:12px}.compareRoleCompactTop>div:first-child{display:grid;gap:2px}.compareRoleCompactTop b{font-size:12px}.compareRoleCompactTop span{font-size:10px;color:#60718d}
+.compareSourceModeButtons.compact{display:flex;gap:5px;margin:0}.compareSourceModeButtons.compact button{display:flex;align-items:center;gap:5px;padding:6px 9px;white-space:nowrap}.compareSourceModeButtons.compact small{font-size:8px;color:#167343}
+.compareRoleStrip{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:7px;margin-top:7px}.compareRoleStrip>div{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 9px;border:1px solid #cad4e3;border-radius:7px;background:#fff}.compareRoleStrip em{font-size:9px;font-style:normal;font-weight:900;white-space:nowrap}.compareRoleStrip b{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.compareRoleStrip .reference em{color:#cf3030}.compareRoleStrip .candidate em{color:#118044}.compactSwap{padding:6px 8px!important}
+.compareFlowNote{display:flex;align-items:center;min-height:32px;padding:6px 10px!important}.compareFlowNote b{font-size:11px}.compareFlowNote span{font-size:10px;color:#60718d}
+.compareSectionHead.compact{align-items:center;margin:3px 0 7px}.compareSectionHead.compact h3{font-size:14px;margin-bottom:2px}.compareSectionHead.compact p{margin:0;font-size:10px;color:#62718a}.compareSectionHead.compact .btn{padding:6px 9px}
+.compareSideTable.compact th{font-size:10px;padding:7px 8px}.compareSideTable.compact td{padding:7px 8px;vertical-align:middle}.compareSideTable.compact .comparePreviewCell{max-width:220px}.compareSideTable.compact .comparePreviewCanvas{height:105px}.compareLayerCompact{display:grid;gap:2px;min-width:160px}.compareLayerCompact b{font-size:11px}.compareLayerCompact span{font-size:9px;color:#66758c}.compareLayerCompact em{width:max-content;padding:2px 6px;border-radius:99px;background:#fff2ce;color:#8b5700;font-size:8px;font-style:normal;font-weight:800}
+.compareIgnoredRow{opacity:.66;background:#f4f6f9}.compareIgnoredRow .comparePreviewCanvas{filter:grayscale(1);opacity:.65}.compareMappingBadge{display:inline-flex;width:max-content;padding:3px 7px;border-radius:99px;font-size:9px;font-weight:900}.compareMappingBadge.active{background:#e8f8ee;color:#08793a;border:1px solid #a8dfbd}.compareMappingBadge.ignored{background:#e8edf3;color:#526176;border:1px solid #cad3de}.compareSideTable td:nth-last-child(1) select{min-width:142px}.compareSideTable td>small{display:block;margin-top:4px;font-size:8px;color:#77849a}
+.compareSimpleStepHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}.compareSimpleStepHead h3{margin:0 0 2px;font-size:16px}.compareSimpleStepHead p{margin:0;font-size:10px;color:#60718d}.compareCandidateState{padding:5px 9px;border-radius:99px;background:#eaf1ff;color:#244fc5;font-size:10px;font-weight:900}
+.compareAutoSuggest.compact{margin:7px 0;padding:8px 10px}.compareAutoSuggest.compact b{font-size:11px}.compareAutoSuggest.compact span{font-size:9px}.compareAutoSuggest.compact button{padding:7px 10px}
+.compareOrientationWorkspace.simplified{display:block;margin-top:7px}.compareOrientationWorkspace.simplified .compareMiniOverlayCard{padding:9px}.compareOrientationWorkspace.simplified .compareMiniOverlayCard canvas{height:180px}.compareAdvancedOrientation{margin-top:7px;border:1px solid #c7d2e2;border-radius:8px;background:#fff}.compareAdvancedOrientation summary{cursor:pointer;padding:9px 11px;font-size:11px;font-weight:900;color:#33435c}.compareAdvancedOrientation[open] summary{border-bottom:1px solid #d6deea}.compareAdvancedOrientation .compareCandidateControls{border:0;border-radius:0;padding:10px}.compareOrientationReview.v986{padding:0}
+#compareModal[data-mode="gerber"] .compareNav{padding-top:8px}.compareNav button{min-width:92px}
+@media(max-width:980px){.compareRoleCompactTop,.compareSimpleStepHead{align-items:stretch;flex-direction:column}.compareSourceModeButtons.compact{width:100%}.compareSourceModeButtons.compact button{flex:1}.compareRoleStrip{grid-template-columns:1fr}.compactSwap{justify-self:center}}
+
+
+/* V9.8.7 — laptop-safe mapping table and modal controls */
+#compareModal[data-mode="gerber"] .compareResponsiveTable{width:100%;max-width:100%;overflow:hidden}
+#compareModal[data-mode="gerber"] .compareSideTable{width:100%;min-width:0!important;table-layout:fixed}
+#compareModal[data-mode="gerber"] .compareSideTable col.cmpColLayer{width:28%}
+#compareModal[data-mode="gerber"] .compareSideTable col.cmpColPreview{width:31%}
+#compareModal[data-mode="gerber"] .compareSideTable col.cmpColStatus{width:18%}
+#compareModal[data-mode="gerber"] .compareSideTable col.cmpColUse{width:23%}
+#compareModal[data-mode="gerber"] .compareSideTable.withDetails col.cmpColLayer{width:19%}
+#compareModal[data-mode="gerber"] .compareSideTable.withDetails col.cmpColPreview{width:23%}
+#compareModal[data-mode="gerber"] .compareSideTable.withDetails col.cmpColStatus{width:13%}
+#compareModal[data-mode="gerber"] .compareSideTable.withDetails col.cmpColConfidence{width:9%}
+#compareModal[data-mode="gerber"] .compareSideTable.withDetails col.cmpColReason{width:21%}
+#compareModal[data-mode="gerber"] .compareSideTable.withDetails col.cmpColUse{width:15%}
+#compareModal[data-mode="gerber"] .compareSideTable td,#compareModal[data-mode="gerber"] .compareSideTable th{min-width:0;max-width:none;overflow:hidden;box-sizing:border-box}
+#compareModal[data-mode="gerber"] .compareSideTable td:last-child select{display:block;width:100%;min-width:0;max-width:100%;height:32px;padding:0 28px 0 8px;text-overflow:ellipsis}
+#compareModal[data-mode="gerber"] .compareSideTable .comparePreviewCell{width:100%;max-width:100%;min-width:0}
+#compareModal[data-mode="gerber"] .compareSideTable .comparePreviewCanvas{width:100%;max-width:220px;height:96px;object-fit:contain}
+#compareModal[data-mode="gerber"] .compareSideTable .comparePreviewMeta{max-width:220px}
+#compareModal[data-mode="gerber"] .compareLayerCompact{min-width:0}.compareLayerCompact b,.compareLayerCompact span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#compareModal[data-mode="gerber"] .compareMappingBadge{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#compareModal[data-mode="gerber"] .compareSectionHead.compact{position:sticky;top:0;z-index:3;padding:6px 0;background:#f5f7fb}
+@media(max-width:1440px){
+  #compareModal[data-mode="gerber"] .compareModal{width:calc(100vw - 12px);height:calc(100vh - 12px)}
+  #compareModal[data-mode="gerber"] .compareStepRail{gap:6px}#compareModal[data-mode="gerber"] .compareStepRail button{min-height:40px;padding:6px 5px;font-size:11px}
+  #compareModal[data-mode="gerber"] .compareSideTable col.cmpColLayer{width:27%}#compareModal[data-mode="gerber"] .compareSideTable col.cmpColPreview{width:30%}#compareModal[data-mode="gerber"] .compareSideTable col.cmpColStatus{width:17%}#compareModal[data-mode="gerber"] .compareSideTable col.cmpColUse{width:26%}
+  #compareModal[data-mode="gerber"] .compareSideTable .comparePreviewCanvas{height:86px;max-width:190px}#compareModal[data-mode="gerber"] .compareSideTable .comparePreviewMeta{max-width:190px;font-size:9px}
+  #compareModal[data-mode="gerber"] .compareSideTable td,#compareModal[data-mode="gerber"] .compareSideTable th{padding:6px 7px}
+  #compareModal[data-mode="gerber"] .compareSideTable td:nth-child(3)>small{display:none}
+  #compareModal[data-mode="gerber"] .compareLayerCompact span{font-size:8px}
+}
+@media(max-width:1100px){
+  #compareModal[data-mode="gerber"] .compareSideTable.simple col.cmpColLayer{width:31%}#compareModal[data-mode="gerber"] .compareSideTable.simple col.cmpColPreview{width:29%}#compareModal[data-mode="gerber"] .compareSideTable.simple col.cmpColStatus{width:15%}#compareModal[data-mode="gerber"] .compareSideTable.simple col.cmpColUse{width:25%}
+  #compareModal[data-mode="gerber"] .compareSideTable .comparePreviewCanvas{height:76px}
+  #compareModal[data-mode="gerber"] .compareMappingBadge{font-size:8px;padding:3px 5px}
+  #compareModal[data-mode="gerber"] .compareSectionHead.compact p{display:none}
+}

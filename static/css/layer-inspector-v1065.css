@@ -1,0 +1,115 @@
+/* Ardenix CAM Studio V10.6.5 — Layer & Inspector Workspace */
+.layerPanelControls{
+  flex:0 0 auto;
+  display:grid;
+  gap:6px;
+  padding:7px 8px 8px;
+  border-bottom:1px solid #263954;
+  background:#111c2b;
+}
+.layerSearch{
+  display:grid;
+  grid-template-columns:18px minmax(0,1fr) 22px;
+  align-items:center;
+  height:31px;
+  padding:0 5px 0 8px;
+  border:1px solid #354a67;
+  border-radius:7px;
+  background:#0b1422;
+  color:#7f95b4;
+}
+.layerSearch:focus-within{border-color:#4f8ef7;box-shadow:0 0 0 2px rgba(79,142,247,.12)}
+.layerSearch svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8}
+.layerSearch input{
+  min-width:0;
+  height:28px;
+  padding:0 6px;
+  border:0;
+  outline:0;
+  background:transparent;
+  color:#e4edf8;
+  font:600 11px/1 inherit;
+}
+.layerSearch input::placeholder{color:#647894}
+.layerSearch input::-webkit-search-cancel-button{display:none}
+.layerSearch button{
+  width:21px;height:21px;padding:0;border:0;border-radius:5px;
+  background:transparent;color:#8ba0bd;font-size:17px;line-height:1;cursor:pointer;
+}
+.layerSearch button:hover{background:#223550;color:#fff}
+.layerRoleFilters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px}
+.layerRoleFilters button{
+  min-width:0;height:25px;padding:0 4px;border:1px solid #30445f;border-radius:5px;
+  background:#152236;color:#8498b5;font-size:9px;font-weight:800;cursor:pointer;
+}
+.layerRoleFilters button:hover{border-color:#5276aa;color:#e8f1ff}
+.layerRoleFilters button.active{border-color:#528bf1;background:#214f9e;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+
+.layerRoleGroup{border-bottom:1px solid #263954;background:#0f1928}
+.layerRoleHeader{
+  position:sticky;top:0;z-index:2;
+  display:grid;grid-template-columns:15px auto minmax(0,1fr) 30px;align-items:center;gap:6px;
+  width:100%;min-height:33px;padding:5px 8px;border:0;border-bottom:1px solid #293d59;
+  background:linear-gradient(180deg,#1a293d,#142134);color:#dce7f6;text-align:left;cursor:pointer;
+}
+.layerRoleHeader:hover{background:linear-gradient(180deg,#20344d,#17283e)}
+.layerRoleChevron{color:#8eb4ea;font-size:16px;line-height:1;text-align:center}
+.layerRoleHeader b{font-size:10px;letter-spacing:.025em;white-space:nowrap}
+.layerRoleHeader small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#758aa8;font-size:8px}
+.layerRoleHeader em{
+  justify-self:end;min-width:27px;padding:2px 4px;border:1px solid #355174;border-radius:999px;
+  background:#10213a;color:#9ec2ff;font-size:8px;font-style:normal;font-weight:900;text-align:center;
+}
+.layerRoleGroup.collapsed .layerRoleBody{display:none}
+.layerRoleBody{background:#0f1928}
+.layerRoleBody .layerRow,.layerSourceBody .layerRow{
+  grid-template-columns:18px 22px minmax(0,1fr) 70px!important;
+  min-height:42px!important;
+  padding:5px 7px!important;
+}
+.layerOpacityControl{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:center;gap:3px;min-width:0}
+.layerOpacityControl input[type=range]{width:100%!important;min-width:0;height:15px;margin:0;cursor:ew-resize}
+.layerOpacityControl output{color:#7790b0;font:700 8px/1 ui-monospace,SFMono-Regular,Consolas,monospace;text-align:right}
+.layerRow.active .layerOpacityControl output{color:#b9d3ff}
+.layerPanelEmpty{display:grid;place-items:center;align-content:center;gap:5px;min-height:150px;padding:20px;color:#7186a3;text-align:center}
+.layerPanelEmpty b{color:#b7c7dc;font-size:11px}.layerPanelEmpty span{font-size:9px}
+.layerVisibilityTools{display:grid!important;grid-template-columns:auto repeat(4,minmax(0,1fr));align-items:center;gap:4px!important}
+.layerVisibilityTools>span{color:#7287a4;font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.055em}
+.layerVisibilityTools .btn{min-width:0!important;padding:0 4px!important}
+
+#normalRightPanel{padding:8px!important}
+.viewerInspectorCard{
+  margin:0 0 8px;overflow:hidden;border:1px solid #2d4260;border-radius:11px;
+  background:linear-gradient(155deg,#16263a,#101b2b);color:#e6eef9;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 8px 22px rgba(0,0,0,.13);
+}
+.viewerInspectorIdentity{display:grid;grid-template-columns:11px minmax(0,1fr) 27px;align-items:center;gap:9px;padding:11px}
+.viewerInspectorIdentity>i{width:10px;height:28px;border-radius:999px;background:#64748b;box-shadow:0 0 0 1px rgba(255,255,255,.38),0 0 12px currentColor}
+.viewerInspectorIdentity>div{min-width:0;display:grid;gap:2px}
+.viewerInspectorIdentity small{color:#6fa9ff;font-size:8px;font-weight:900;letter-spacing:.09em}
+.viewerInspectorIdentity b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f2f7fd;font-size:12px}
+.viewerInspectorIdentity span{color:#8da2bf;font-size:9px}
+.viewerInspectorIdentity button{
+  width:27px;height:27px;border:1px solid #376a5e;border-radius:7px;background:#12342d;color:#58e3ba;
+  font-size:12px;cursor:pointer;
+}
+.viewerInspectorIdentity button.off{border-color:#47566b;background:#1b2533;color:#64748b}
+.viewerInspectorMetrics{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid #253a55;border-bottom:1px solid #253a55;background:rgba(5,12,21,.23)}
+.viewerInspectorMetrics>div{display:grid;gap:3px;padding:8px 7px;border-right:1px solid #253a55;text-align:center}
+.viewerInspectorMetrics>div:last-child{border-right:0}
+.viewerInspectorMetrics small{color:#7187a5;font-size:7px;font-weight:900;letter-spacing:.06em}
+.viewerInspectorMetrics b{color:#dce9f8;font-size:10px}
+.viewerInspectorActions{display:grid;grid-template-columns:.72fr 1.35fr 1fr;gap:5px;padding:8px}
+.viewerInspectorActions button{
+  min-width:0;height:27px;padding:0 5px;border:1px solid #354d6d;border-radius:6px;
+  background:#182a41;color:#adc5e4;font-size:8px;font-weight:800;white-space:nowrap;cursor:pointer;
+}
+.viewerInspectorActions button:hover{border-color:#5b84bb;background:#223b5b;color:#fff}
+.compactProjectSummary .kv{min-height:31px}
+.compactProjectSummary .kv span:first-child{font-size:9px}.compactProjectSummary .kv span:last-child{font-size:9px;max-width:62%;overflow-wrap:anywhere}
+
+@media(max-width:1180px){
+  .layerRoleFilters button{font-size:8px;padding-inline:2px}
+  .layerRoleHeader small{display:none}
+  .layerRoleHeader{grid-template-columns:15px minmax(0,1fr) 30px}
+}

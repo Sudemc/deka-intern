@@ -1,0 +1,57 @@
+/* Ardenix CAM Studio V9.8.16 — note hover hit regions and stable measurement tray */
+.measurementTray[hidden]{display:none!important}
+body.measurementToolsOpen .measurementTray{
+  position:fixed;
+  top:var(--measurement-tray-top,142px);
+  left:var(--measurement-tray-left,8px);
+  right:auto;
+  z-index:11940;
+  display:flex!important;
+  align-items:center;
+  gap:5px;
+  width:max-content;
+  max-width:var(--measurement-tray-max-width,calc(100vw - 16px));
+  min-height:38px;
+  padding:4px 7px;
+  border:1px solid #3b4f70;
+  border-radius:8px;
+  background:rgba(14,24,40,.97);
+  box-shadow:0 10px 28px rgba(0,0,0,.38),0 0 0 1px rgba(91,136,214,.08) inset;
+  overflow-x:auto;
+  overflow-y:hidden;
+  white-space:nowrap;
+  scrollbar-width:thin;
+}
+body.measurementToolsOpen .measurementTrayTitle{
+  display:inline-flex;
+  align-items:center;
+  height:27px;
+  padding:0 8px;
+  border-right:1px solid #33445f;
+  color:#73c9ff;
+  font-size:11px;
+  font-weight:900;
+  letter-spacing:.02em;
+}
+body.measurementToolsOpen .measurementTray .dimTools,
+body.measurementToolsOpen .measurementTray .dimStyleTools{display:inline-flex!important;flex:0 0 auto}
+body.measurementToolsOpen .measurementTray .dimStyleTools{
+  margin-left:2px!important;
+  padding:0 0 0 6px!important;
+  height:28px!important;
+  border:0!important;
+  border-left:1px solid #33445f!important;
+  border-radius:0!important;
+  background:transparent!important;
+}
+body.measurementToolsOpen .toolbar{overflow-x:auto!important;overflow-y:hidden!important}
+@media(max-width:1180px){
+  body.measurementToolsOpen .measurementTray{left:var(--measurement-tray-left,8px);right:auto;width:max-content;max-width:var(--measurement-tray-max-width,calc(100vw - 16px))}
+  body.measurementToolsOpen .measurementTrayTitle{display:none}
+  body.measurementToolsOpen .measurementTray .dimStyleControl span,
+  body.measurementToolsOpen .measurementTray .dimColorControl span{display:none!important}
+}
+@media(max-width:760px){
+  body.measurementToolsOpen .measurementTray{padding:4px;gap:3px}
+  body.measurementToolsOpen .measurementTray .dimBtn{width:27px;min-width:27px}
+}

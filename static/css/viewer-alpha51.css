@@ -1,0 +1,14 @@
+/* Alpha 5.1: diagnostics presentation only; no canvas or viewport selectors. */
+#bareBoard4 #bareDiagnostics46{font-size:11px;line-height:1.4;color:#e1e9e5}
+#bareBoard4 #bareDiagnostics46 .bareDiagGroup51{margin:10px 0 0;padding:8px 0 0;border-top:1px solid #64746c}
+#bareBoard4 #bareDiagnostics46 h4{font-size:10px;letter-spacing:.055em;color:#a6c4b9;text-transform:uppercase;margin:0 0 6px}
+#bareBoard4 #bareDiagnostics46 .bareDiagRow51{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:4px 0;border-bottom:1px solid #ffffff0c}
+#bareBoard4 #bareDiagnostics46 strong{font-weight:600;color:#a8e0d1;text-align:right;font-variant-numeric:tabular-nums;max-width:112px}
+#bareBoard4 #bareDiagnostics46 .bareDiagWarn51,#bareBoard4 #bareDiagnostics46 .bareDiagWarn51 strong{color:#f3c575}
+#bareBoard4 #bareDiagnostics46 .bareDiagCritical51{color:#ffaaa6}
+#bareBoard4 #bareDiagnostics46 .bareDiagOk51{color:#a8e0d1}
+#bareBoard4 #bareDiagnostics46 .bareDiagNote51{margin-top:9px;padding:7px;border:1px solid #6a776e;border-radius:4px;overflow-wrap:anywhere}
+
+/* Alpha 5.2.6 language selection at launch, same theme as navigation. */
+#startLanguage526{background:#152235;color:#e5eef9;border:1px solid #41576f;border-radius:7px;padding:7px 9px;font:inherit;max-width:128px}
+#startLanguage526:focus-visible{outline:2px solid #63b7d8;outline-offset:2px}

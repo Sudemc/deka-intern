@@ -1,0 +1,22 @@
+/* Ardenix CAM Studio V10.6.6 — GPU Overlap & UI Polish */
+.layerVisibilityTools{
+  display:grid!important;
+  grid-template-columns:repeat(4,minmax(0,1fr))!important;
+  align-items:center;
+  gap:6px!important;
+}
+.layerVisibilityTools .btn{
+  display:grid;
+  place-items:center;
+  min-width:0!important;
+  height:31px;
+  padding:0!important;
+}
+.layerVisibilityTools .btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.layerVisibilityTools .btn:hover{color:#eef6ff;border-color:#5882bd;background:#1d3554}
+
+.viewerInspectorActions{grid-template-columns:.75fr 1.4fr 1.05fr;gap:6px;padding:9px}
+.viewerInspectorActions button{height:30px;padding:0 7px;font-size:10px;line-height:1;font-weight:850;letter-spacing:.005em}
+
+.overlapModeButton svg{fill:none;stroke:currentColor;stroke-width:1.7}
+.overlapModeButton.on{color:#ffb14a;border-color:#d07b27;background:linear-gradient(#7a401c,#4a2819);box-shadow:0 0 0 1px rgba(255,177,74,.22),0 0 14px rgba(255,132,42,.16)}

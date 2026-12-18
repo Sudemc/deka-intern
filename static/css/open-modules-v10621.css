@@ -1,0 +1,59 @@
+/* Ardenix CAM Studio V10.6.21 — Open Modules Navigation
+   UI-only override. No Viewer canvas, renderer or geometry changes. */
+.app{grid-template-rows:84px 34px 44px minmax(0,1fr) 31px!important}
+.workspaceTopbar{
+  display:grid!important;
+  grid-template-columns:minmax(160px,1fr) minmax(0,1fr)!important;
+  grid-template-rows:32px 40px!important;
+  column-gap:12px!important;
+  row-gap:2px!important;
+  padding:4px 12px 3px!important;
+  min-width:0!important;
+}
+.workspaceTopbar .workspaceBrand{grid-column:1;grid-row:1;min-width:0!important}
+.workspaceTopbar .workspaceBrand small{display:block!important}
+.workspaceTopbar .workspaceProject{grid-column:2;grid-row:1;display:flex!important;justify-self:end;max-width:100%;min-width:0!important}
+.workspaceTopbar .workspaceProject b{max-width:min(30vw,360px)!important}
+.workspaceTopbar .workspaceModuleTabs{
+  grid-column:1/-1;grid-row:2;
+  display:flex!important;
+  align-items:center!important;
+  flex-flow:row nowrap!important;
+  gap:5px!important;
+  min-width:0!important;max-width:100%!important;width:100%;
+  overflow-x:auto!important;overflow-y:hidden!important;
+  padding:3px!important;border:1px solid #283c5b!important;
+  border-radius:8px!important;
+  scrollbar-width:thin;
+  scrollbar-color:#436a9c #121d30;
+  overscroll-behavior-x:contain;
+}
+.workspaceTopbar .workspaceModuleTabs > button[data-workspace-mode]{
+  display:inline-flex!important;
+  align-items:center;justify-content:center;
+  visibility:visible!important;opacity:1!important;
+  flex:1 0 auto!important;
+  height:30px!important;
+  padding:0 10px!important;
+  font-size:11px!important;
+  white-space:nowrap!important;
+  min-width:max-content!important;
+}
+.workspaceTopbar .workspaceModuleTabs > button[data-workspace-mode].active{background:#355ec7!important;color:#fff!important}
+.workspaceTopbar .workspaceModuleTabs > button[data-workspace-mode]:focus-visible{outline:2px solid #8cc8ff!important;outline-offset:-2px}
+.workspaceTopbar .workspaceMore,.workspaceTopbar .workspaceAccount{display:none!important}
+@media (max-width:900px){
+  .workspaceTopbar .workspaceModuleTabs > button[data-workspace-mode]{font-size:10px!important;padding-inline:9px!important}
+  .workspaceTopbar .workspaceModuleTabs > button[data-workspace-mode]::after{content:none!important}
+  .workspaceTopbar .workspaceProject small,.workspaceTopbar .workspaceContextBadge{display:none!important}
+}
+@media (max-width:760px){
+  .app{grid-template-rows:80px 34px 42px minmax(0,1fr) 29px!important}
+  .workspaceTopbar{grid-template-rows:29px 37px!important;padding:3px 8px!important}
+  .workspaceTopbar .workspaceBrand small{display:none!important}
+  .workspaceTopbar .workspaceProject b{max-width:30vw!important}
+  .workspaceTopbar .workspaceModuleTabs{gap:3px!important}
+  .workspaceTopbar .workspaceModuleTabs > button[data-workspace-mode]{height:27px!important}
+}
+/* Never hide module tabs for narrow screens: horizontal scroll is intentional. */
+.workspaceModuleTabs[hidden]{display:flex!important}

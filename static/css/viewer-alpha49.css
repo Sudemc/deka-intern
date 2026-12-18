@@ -1,0 +1,13 @@
+/* Alpha 4.9 inspection only */
+#bareOverlay49{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;overflow:hidden}
+#bareInspectPane49 .bareResult49{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;background:#303936;border:1px solid #687d73;border-radius:5px;padding:8px;margin:8px 0;color:#d3f0e6;font-size:12px;font-variant-numeric:tabular-nums}
+#bareInspectPane49 button{width:100%;margin:4px 0}
+#bareInspectPane49 button:disabled{opacity:.55;cursor:not-allowed}
+#bareInspectPane49 output{font-weight:600;color:#a3e6d5;font-size:12px}
+#bareBoard4 .bareTabs46 button{min-width:0;padding:7px 5px;font-size:12px}
+/* 4.9.1: compact, always visible hover feedback; settings remain collapsible. */
+#bareSnapStatus491{display:block;min-height:1.4em;color:#e6cd8e;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#bareOriginStatus491{display:block;margin-top:8px;color:#a3e6d5;font-variant-numeric:tabular-nums}
+
+/* 4.9.2 — measurement report controls, scoped to 3D */
+#bareMeasurementPdf492{background:#326b5e;color:#e0f4ec;border-color:#79ad9e;white-space:nowrap}#bareMeasurementPdf492:disabled{opacity:.5;cursor:not-allowed}#bareSaveMeasure492:not(:disabled){background:#326b5e;color:#e0f4ec}#bareInspectPane49 .bareSaved492{border:1px solid #64786e;border-radius:5px;background:#303936;padding:7px;margin:7px 0;min-width:0}#bareInspectPane49 .bareSaved492 input[type=text]{width:100%;min-width:0;box-sizing:border-box}#bareInspectPane49 .bareSavedActions492{display:flex;gap:6px;align-items:center;justify-content:space-between}#bareInspectPane49 .bareSavedActions492 button{flex:1;width:auto}#bareInspectPane49 .bareSavedActions492 .bareCheck{flex:1;white-space:nowrap}#bareBoard4 header{flex-wrap:wrap}#bareBoard4 header strong{min-width:0}

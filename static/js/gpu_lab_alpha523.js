@@ -1,0 +1,16 @@
+/* Opt-in diagnostics; no polling, timing or extra draw when panel is closed. */
+(()=>{
+'use strict';
+const $=id=>document.getElementById(id),button=$('gpuLabBtn523'),panel=$('gpuLab523');if(!button||!panel)return;
+let original=null,wrapper=null,timer=null,samples=[],lastRoute='',lastAt=0;
+const gpu=()=>window.ArdenixRendererV2, now=()=>performance.now();
+const num=(v,d=1)=>Number.isFinite(v)?v.toFixed(d):'—';
+function route(){const s=gpu()?.snapshot?.()||{};const rendered=$('sdraw')?.firstChild?.__ardenixSourceText||$('sdraw')?.textContent||'';if(s.presenting&&s.sourceOverlayActive)return 'GPU V2 · Source Overlay';if(s.presenting)return s.multiProject?'GPU V2 · Çoklu kaynak':'GPU V2 · Tek kaynak';if(!project)return 'Proje yok';if(s.busy&&s.multiProject)return 'Mevcut motor · GPU hazırlanıyor';return rendered.includes('hazırlanıyor')?'GPU hazırlanıyor':rendered||'Mevcut / Live Geometry';}
+function record(start){const end=now(),r=route();if(r!==lastRoute||end-lastAt>1500)samples=[];lastRoute=r;lastAt=end;samples.push({time:end,ms:end-start});if(samples.length>240)samples.shift();}
+function snapshot(){const s=gpu()?.snapshot?.()||{},t=now(),active=samples.filter(x=>t-x.time<=2000),n=active.length,ms=active.map(x=>x.ms).sort((a,b)=>a-b);return {route:route(),sources:project?.sourceGroups?.length||0,objects:project?.summary?.objectCount||0,gpu:s,drawRate:n>1&&active[n-1].time-active[0].time>200?(n-1)*1000/(active[n-1].time-active[0].time):null,p95:n?ms[Math.ceil(n*.95)-1]:null,samples:n};}
+function refresh(){if(panel.hidden)return;const d=snapshot(),s=d.gpu;$('gpuRoute523').textContent=d.route;$('gpuCounts523').textContent=`${d.sources} kaynak · ${d.objects.toLocaleString('tr-TR')} obje`;$('gpuRate523').textContent=d.drawRate==null?'—':num(d.drawRate)+' /sn';$('gpuCpu523').textContent=d.p95==null?'—':num(d.p95)+' ms';$('gpuBuffer523').textContent=s.presenting?`${num(s.gpuBytes/1048576,2)} MB · ${s.modeled.toLocaleString('tr-TR')} obje`:'—';$('gpuDetail523').textContent=s.presenting?(s.sourceOverlayActive?`GPU Overlay · maskeler ${s.sourceMaskBuilds} / cache ${s.sourceMaskHits} · ${num(s.sourceMaskBytes/1048576,1)} MB maske (tahmini)`:'GPU aktif.'):(s.wanted?s.multiReason||'Uygun GPU verisi bekleniyor.':'Uyumluluk motoru seçildi.');if(s.multiProject&&!s.presenting&&!s.busy&&s.ready)$('gpuDetail523').textContent='Bu çalışma modu uyumluluk motorunu kullanıyor; GPU tamponları hazır.';if(s.error&&!s.ready)$('gpuDetail523').textContent=s.error;}
+function open(){if(!panel.hidden)return;panel.hidden=false;button.setAttribute('aria-expanded','true');samples=[];lastAt=0;lastRoute='';original=draw;wrapper=function(...args){const t=now();try{return original.apply(this,args);}finally{record(t);}};draw=wrapper;timer=setInterval(refresh,500);refresh();}
+function close(){panel.hidden=true;button.setAttribute('aria-expanded','false');if(draw===wrapper)draw=original;clearInterval(timer);timer=null;samples=[];}
+button.addEventListener('click',()=>panel.hidden?open():close());$('gpuLabClose523').addEventListener('click',close);$('gpuClear523').addEventListener('click',()=>{samples=[];lastAt=0;refresh();});
+window.ArdenixGpuLab523=Object.freeze({open,close,snapshot});
+})();

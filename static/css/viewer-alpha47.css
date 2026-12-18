@@ -1,0 +1,19 @@
+/* Alpha 4.7: shared menu/dialog palette. Physical layer colours and canvas excluded. */
+:root{--ui-accent:#329a85;--ui-accent-strong:#207e68;--ui-accent-soft:rgba(74,175,153,.19);--ui-focus:0 0 0 3px rgba(99,200,177,.28)}
+:is(.menuPanel,.subPanel,.modalBackdrop,.ctxMenu,.viewToolPopup){--ui-surface:#303638;--ui-surface-2:#3b4341;--ui-surface-3:#48524e;--ui-border:#586761;--ui-border-strong:#73857c;--ui-text:#edf2ef;--ui-text-soft:#cbd8d1;--ui-muted:#a5b7af;--ui-light-surface:#f7faf8;--ui-light-surface-2:#ecf3ef;--ui-light-border:#a6bab0;--ui-light-border-soft:#cbdad2;--ui-light-text:#20342e;--ui-light-text-soft:#36544a;--ui-light-muted:#60786e;--ui-light-disabled-bg:#e4ede8;--ui-light-disabled-border:#bdcfc5;--ui-light-disabled-text:#657b70}
+:is(.menuPanel,.subPanel){background:#303638!important;border-color:#596761!important;color:#edf2ef!important}
+:is(.menuPanel,.subPanel) .menuItem:hover{background:#405e55!important;color:#fff!important}
+:is(.menuPanel,.subPanel) :is(.shortcutHint,.menuArrow){color:#a9c0b7!important}
+#shortcutModal .shortcutCard{background:#353c3e!important;color:#edf2ef!important;border-color:#687973!important}
+#shortcutModal :is(.shortcutHead,.shortcutToolbar,.shortcutFoot,.shortcutRow){border-color:#56635e!important}
+#shortcutModal :is(.shortcutHead small,.shortcutRow small,.shortcutFoot small,.shortcutHead p){color:#b9ccc3!important}
+#shortcutModal .shortcutRow b{color:#f4f7f5!important;font-size:13px}
+#shortcutModal .shortcutToolbar input{background:#2c3432!important;border-color:#71847a!important;color:#f0f5f2!important}
+#shortcutModal .shortcutToolbar input::placeholder{color:#b9c9c1!important}
+#shortcutModal :is(.shortcutRow button,.shortcutToolbar button,.modalCloseX){background:#444f4b!important;border-color:#73887e!important;color:#f0f5f2!important;-webkit-text-fill-color:#f0f5f2!important}
+#shortcutModal :is(.shortcutFoot .primary,.shortcutRow button.capturing){background:#207e68!important;border-color:#69b8a4!important;color:#fff!important;-webkit-text-fill-color:#fff!important;box-shadow:none!important}
+#shortcutModal .shortcutRow button.capturing{outline:2px solid #83d7c2!important}
+:is(.modalBackdrop,.ctxMenu,.viewToolPopup) :is(button,input,select,textarea):focus-visible{outline:2px solid #61bfa9!important;outline-offset:1px!important;box-shadow:none!important}
+:is(.modalBackdrop,.viewToolPopup) :is(input[type=checkbox],input[type=radio],input[type=range]){accent-color:#329a85}
+#bareProfileInfo47{display:block;color:#b9dfd1;margin-top:8px}
+#bareCube46 [data-dir][aria-pressed=true]{background:#286e5c;fill:#398e78;border-color:#a0dacb;stroke:#b1ecdf;stroke-width:2}

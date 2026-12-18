@@ -1,0 +1,34 @@
+/* Ardenix CAM Studio V10.6.7 — Viewer Orientation & Workspace Polish
+   UI-only polish. No parser/geometry rules live here. */
+.toolbar .tb,.toolbar .field{height:31px;min-height:31px;box-sizing:border-box}
+.toolbar .tb{min-width:31px}
+.toolbar .field{font-size:12px}
+.toolbar .tb:focus{outline:none}
+.toolbar .tb:focus-visible,.toolbar .field:focus-visible{outline:none;box-shadow:inset 0 0 0 2px rgba(96,165,250,.92)}.orientationPopup button:focus-visible{outline:none;box-shadow:inset 0 0 0 2px rgba(84,179,160,.92)}
+.toolbar .tb.on:not(.unitsValueBtn){background:linear-gradient(180deg,#1877dc,#1263bd);border-color:#2f8cf0;color:#fff}
+.toolbar .unitsValueBtn{min-width:42px;padding:0 9px;background:#172231!important;border-color:#334155!important;color:#dbe8f8!important;font-weight:650;letter-spacing:.02em;box-shadow:none!important}
+.toolbar .unitsValueBtn:hover{background:#1d2a3b!important;border-color:#475569!important}
+.toolbar .unitsValueBtn:focus-visible{box-shadow:inset 0 0 0 2px rgba(96,165,250,.92)!important}
+.viewHistoryBtn:disabled{opacity:.34;cursor:default}
+.viewToolDrop{position:relative;display:inline-flex;align-items:center}
+.viewToolPopup{position:absolute;top:calc(100% + 7px);right:-4px;z-index:120;min-width:232px;padding:10px;background:#191c1b;border:1px solid #404342;border-radius:9px;box-shadow:0 16px 38px rgba(0,0,0,.42);color:#e7eae9}
+.viewToolPopup>b{display:block;font-size:10px;letter-spacing:.1em;color:#929594;margin-bottom:3px}
+.orientationStatus{display:block;font-size:12px;font-weight:700;color:#f8fbfa;margin-bottom:9px}
+.orientationGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.orientationPopup button{height:31px;border:1px solid #404342;border-radius:6px;background:#222524;color:#e7eae9;font:600 11px/1 system-ui,sans-serif;cursor:pointer}
+.orientationPopup button:hover{background:#1c3530;border-color:#5f6261}
+.orientationPopup button.active{background:#12584a;border-color:#349884;color:#fff}
+.orientationPopup button span{margin-left:5px}
+.orientationReset{width:100%;margin-top:7px}
+.orientationPopup>small{display:block;margin-top:8px;color:#909392;font-size:10px}
+.viewerContextInspector h3{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.contextCount{font-size:10px;font-weight:700;color:#7dd3fc;background:#102c3c;border:1px solid #1e526b;border-radius:999px;padding:2px 6px}
+.dimensionInspectorList{display:grid;gap:5px;margin-top:8px;max-height:250px;overflow:auto}
+.dimensionInspectorRow{width:100%;display:grid;grid-template-columns:24px 1fr auto;align-items:center;gap:7px;padding:6px 7px;border:1px solid #26364b;border-radius:6px;background:#111c2a;color:#d8e5f5;text-align:left;cursor:pointer}
+.dimensionInspectorRow:hover{border-color:#3d5775;background:#17263a}.dimensionInspectorRow.selected{border-color:#d6aa27;background:#2b2819}.dimensionInspectorRow b{font-size:10px;color:#7dd3fc}.dimensionInspectorRow span{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dimensionInspectorRow em{font-style:normal;font-size:10px;color:#91a4bb}
+.inspectorActionRow{display:flex;gap:6px;margin-top:9px}.inspectorActionRow button{flex:1;height:29px;border:1px solid #304159;border-radius:6px;background:#172231;color:#dbe8f8;font-size:11px;cursor:pointer}.inspectorActionRow button:hover{background:#203149}
+.projectPackageDetails{padding:0!important;overflow:hidden}.projectPackageDetails summary{cursor:pointer;padding:10px 11px;font-size:11px;font-weight:700;color:#cbd8e8;list-style:none;display:flex;justify-content:space-between}.projectPackageDetails summary::-webkit-details-marker{display:none}.projectPackageDetails summary span{font-size:10px;color:#6f8199;font-weight:600}.projectPackageDetails[open] summary{border-bottom:1px solid #26364b}.projectPackageBody{padding:10px 11px}.recentMenuPanel{min-width:220px}
+.zoomWindowCursor{cursor:crosshair!important}
+@media (max-width:1180px){.toolbar .viewHistoryBtn{display:none}.toolbar .unitsValueBtn{min-width:38px;padding-inline:6px}}
+
+.contextCount:empty{display:none}

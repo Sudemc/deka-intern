@@ -1,0 +1,14 @@
+const fs=require('fs'),assert=require('assert');
+const html=fs.readFileSync('static/index.html','utf8');
+const js=fs.readFileSync('static/js/app.js','utf8');
+const controls=html.match(/<div class="layerTools layerVisibilityTools" id="standardLayerTools">([\s\S]*?)<\/div>/)?.[1];
+assert(controls,'visibility toolbar missing');
+const actions=[...controls.matchAll(/onclick="([^"]+)"/g)].map(m=>m[1]);
+assert.deepStrictEqual(actions,["showAll()","soloKind('top')","soloKind('bottom')","hideAllLayers()"]);
+assert(!controls.includes("soloKind('drill')"));
+const rightClick=js.match(/function openLayerContext\(e,id\)\{([\s\S]*?)const menu=qs\('#layerContext'\)/)?.[1];
+assert(rightClick,'rightclick handler missing');assert(!rightClick.includes('draw()')&&!rightClick.includes('renderLayers()')&&!rightClick.includes('updateInspector()'));
+assert(js.includes('function hideAllLayers(){')&&js.includes("l.visible=false"));
+assert(js.includes('let marks=0;const vis='),'No lightweight silhouette preview');
+assert(js.includes('window.ArdenixTransformDiagnostics='));
+console.log('PASS 4 bottom buttons explicit + All Off, lightweight right-click, non-empty preview, transform profiling');

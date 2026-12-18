@@ -1,0 +1,52 @@
+/* Alpha 3.7: landing-only palette. Workspace and PCB colors are untouched. */
+#startScreen{--landing-blue:#16786a;--landing-purple:#258c76;--landing-cyan:#65c9bd;--landing-muted:#b2c0bb;--landing-surface:#252e2d;background:#191f20!important;background-image:linear-gradient(145deg,#1b2423,#202725 50%,#252c2b)!important}
+#startScreen::before{background:radial-gradient(circle,rgba(42,132,108,.25),rgba(53,184,169,.07) 46%,transparent 70%)!important}
+#startScreen::after{background:radial-gradient(circle,rgba(35,112,87,.22),rgba(53,184,169,.06) 48%,transparent 72%)!important}
+#startScreen .landingScrollProgress i{background:linear-gradient(90deg,#267e6d,#65c9bd)!important;box-shadow:0 0 10px rgba(53,184,169,.3)!important}
+#startScreen .startNav{background:#242c2b!important;border-color:#495753!important}
+#startScreen .startBrand small,#startScreen .heroLead,#startScreen .heroSignals{color:#b7c7c2!important}
+#startScreen .startNav nav button,#startScreen .landingCtaSecondary,#startScreen .startSecondary{background:#303a38!important;border-color:#596a65!important;color:#eef5f2!important}
+#startScreen .startNav nav button:hover,#startScreen .landingCtaSecondary:hover,#startScreen .startSecondary:hover{background:#3a4c45!important;border-color:#75b6a6!important}
+#startScreen .startBadge{background:#2b423b!important;border-color:#50796c!important;color:#a6e3d4!important}
+#startScreen .landingHero::before{background:linear-gradient(135deg,rgba(42,132,108,.08),rgba(53,184,169,.035))!important;border-color:rgba(110,170,151,.12)!important}
+#startScreen .heroKicker,#startScreen .sectionEyebrow{color:#87d5c1!important}
+#startScreen .heroCopy h1 span{background:none!important;color:#79d2bc!important;-webkit-text-fill-color:#79d2bc!important}
+#startScreen .landingCtaPrimary,#startScreen .landingUpload .startPrimary,#startScreen .landingUpload .startDropIcon{background:linear-gradient(120deg,#146b5e,#207e68)!important;border-color:#65b5a2!important;color:#fff!important;box-shadow:0 12px 28px rgba(10,64,51,.25)!important}
+#startScreen .landingCtaPrimary:hover,#startScreen .landingUpload .startPrimary:hover{background:linear-gradient(120deg,#187b6a,#258c75)!important;box-shadow:0 12px 28px rgba(29,110,89,.34)!important}
+#startScreen button:focus-visible{outline:3px solid #87d5c1!important;outline-offset:3px}
+#startScreen .heroSignals span{background:#283632!important;border-color:#435a52!important;color:#b7c7c2!important}
+#startScreen .heroSignals span::before,#startScreen .uploadModeBar span::before{background:#65c9ad!important;box-shadow:0 0 8px rgba(101,201,173,.35)!important}
+#startScreen .heroSignals b{color:#edf6f1!important}
+#startScreen .heroGlow{background:radial-gradient(circle,rgba(53,184,169,.28),rgba(42,132,108,.12) 40%,transparent 72%)!important}
+#startScreen .productFrame{background:#262e2d!important;border-color:#52645e!important;box-shadow:0 40px 100px rgba(0,0,0,.35)!important}
+#startScreen .heroVisual:hover .productFrame{border-color:#71ac9c!important}
+#startScreen .productFrameTop,#startScreen .productToolbar{background:#303a38!important;border-color:#485b54!important}
+#startScreen .productBrand,#startScreen .analysisMini>strong{color:#edf5f1!important}
+#startScreen .productWindowDots i{background:#50635d!important}#startScreen .productWindowDots i:nth-child(3){background:#65c9ad!important}
+#startScreen .productRail,#startScreen .analysisMini{background:#242d2a!important;border-color:#43554d!important}
+#startScreen .productRail i,#startScreen .productToolbar span{background:#3d4c47!important;border-color:#52665e!important}
+#startScreen .productRail i.active{background:#247e6b!important;box-shadow:0 0 12px rgba(53,184,169,.22)!important}
+#startScreen .productCanvas{background:radial-gradient(circle at 48% 42%,rgba(37,94,76,.32),transparent 58%),#17201e!important}
+#startScreen .productCanvas::before{background-image:linear-gradient(rgba(101,201,173,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(101,201,173,.07) 1px,transparent 1px)!important}
+#startScreen .productToolbar em{background:linear-gradient(90deg,#399e85 60%,#3d4c47 60%)!important}
+#startScreen .productBoard{background:linear-gradient(135deg,rgba(53,184,169,.1),rgba(55,125,91,.12))!important;border-color:#65bca6!important;box-shadow:0 0 24px rgba(53,184,169,.08) inset!important}
+#startScreen .productBoard::before,#startScreen .productBoard::after{border-color:rgba(101,201,173,.35)!important}
+#startScreen .productBoard .trace{background:linear-gradient(90deg,transparent,#65c9ad,transparent)!important}
+#startScreen .productBoard .pad{background:#83c9ab!important;box-shadow:0 0 6px rgba(101,201,173,.32)!important}
+#startScreen .boardLabel,#startScreen .productStatus,#startScreen .analysisLine{color:#a4b9b0!important}
+#startScreen .productStatus{background:#222b28!important;border-color:#41534b!important}
+#startScreen .analysisMini small{color:#87d5c1!important}
+#startScreen .analysisLine i{background:#52645d!important}#startScreen .analysisLine i.ok{background:#54b99d!important;box-shadow:none!important}
+#startScreen .landingUpload{background:#293331!important;border:1px solid #586e65!important;box-shadow:0 25px 70px rgba(0,0,0,.3)!important}
+#startScreen .landingUpload::before{background:radial-gradient(circle,rgba(53,184,169,.10),transparent 65%)!important}
+#startScreen .uploadPulse::before,#startScreen .uploadPulse::after{border-color:rgba(101,201,173,.28)!important}
+#startScreen .landingUpload>p,#startScreen .uploadGuide{color:#bccac5!important}
+#startScreen .uploadGuide b{background:#354c43!important;border-color:#628f80!important;color:#a5e1cf!important}
+#startScreen .uploadGuide>i{background:linear-gradient(90deg,#608b7b,rgba(101,201,173,.12))!important}
+#startScreen .landingUpload .startFormats{background:#202a27!important;border-color:#4e6259!important;color:#c0cfc8!important}
+#startScreen .uploadArrow{color:#83baa7!important}#startScreen .uploadArrow svg{stroke:#65bda5!important}
+#startScreen .uploadModeBar{background:#2d423a!important;border-color:#52796b!important;color:#c0d5ca!important}
+#startScreen .uploadModeBar b{color:#edf5f1!important}#startScreen .uploadModeBar button{background:#303a38!important;border-color:#596a65!important;color:#edf5f1!important}#startScreen .uploadModeBar button:hover{background:#3a4c45!important;border-color:#75b6a6!important}
+#startScreen .landingUpload.landingAttention{animation:ardenixLandingAttention37 .7s ease-out}
+@keyframes ardenixLandingAttention37{0%{box-shadow:0 25px 70px rgba(0,0,0,.3),0 0 0 0 rgba(101,201,173,.25)}100%{box-shadow:0 25px 70px rgba(0,0,0,.3),0 0 0 16px rgba(101,201,173,0)}}
+@media(prefers-reduced-motion:reduce){#startScreen .landingUpload.landingAttention{animation:none!important}}

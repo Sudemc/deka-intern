@@ -1,0 +1,13 @@
+const assert=require('assert'),a=require('../static/js/pcb-manufacturing-alpha4.js');
+const b={minX:120,maxX:160,minY:-50,maxY:-25};
+let p=a.inspectionPlane(b,1.6,'x',25);assert.equal(p.at,130);assert.deepEqual(p.normal,[1,0,0]);assert.equal(p.offset,-10);assert(a.planeKeeps([-11,0,0],p));assert(!a.planeKeeps([-9,0,0],p));
+p=a.inspectionPlane(b,1.6,'y',60);assert.equal(p.at,-35);assert(a.planeKeeps([0,0,0],p));assert(!a.planeKeeps([0,0,-5],p));assert(!a.planeKeeps([0,0,0],a.inspectionPlane(b,1.6,'y',60,true)));
+p=a.inspectionPlane(b,1.6,'z',75);assert(Math.abs(p.at-.4)<1e-9);assert(!a.planeKeeps([0,.8,0],p));assert(a.planeKeeps([0,-.8,0],p));
+assert.deepEqual(a.physicalPoint([5,.8,7.5],b),[145,-45,.8]);assert.deepEqual(a.measurement([0,0,0],[3,4,12]),{delta:[3,4,12],distance:13});
+const h={x:125,y:-45,r:.5,a:[124,-45],b:[126,-45],plating:'pth',platingBasis:'filename',source:'panel-pth.drl'};assert.equal(a.holeDistance(h,125,-45),0);assert.equal(a.holeDistance(h,127,-45),1);assert.equal(a.holeDetails(h).length,3);assert.equal(a.holeDetails(h).diameter,1);assert.equal(a.holeDetails({...h,platingConflict:true}).plating,'unknown');
+const duplicate=a.holes([{kind:'drill',name:'a-pth.drl',objects:[{type:'circle',x:125,y:-45,r:.5}]},{kind:'drill',name:'a-npth.drl',objects:[{type:'circle',x:125,y:-45,r:.5}]}],{contains:()=>true});assert.equal(duplicate.duplicates,1);assert.equal(a.holeDetails(duplicate.result[0]).basis,'conflict');
+const cam={eye:[0,100,0],dir:[0,1,0],right:[1,0,0],up:[0,0,-1],aspect:2,ortho:true,s:10,z:5};const ray=a.inspectionRay(cam,.2,.3);assert.deepEqual(ray.o,[4,20,-3]);assert.deepEqual(ray.d,[0,-.2,0]);
+const tri=[[-20,.8,-12.5],[20,.8,12.5],[20,.8,-12.5],[-20,.8,-12.5],[-20,.8,12.5],[20,.8,12.5]];const model={vertices:new Float32Array(tri.flatMap(p=>[...p,0,0,1,1,1,1])),batches:[{start:0,count:6,t:true}],profile:{bounds:b,contains:([x,y])=>x>120&&x<160&&y>-50&&y<-25},holes:[h],wallRanges:[]};
+let hit=a.inspectionHit(model,{o:[0,20,0],d:[0,-1,0]},null);assert(hit.surface);assert(Math.abs(hit.surface.p[1]-.8)<1e-6);assert(!hit.hole);hit=a.inspectionHit(model,{o:[-15,20,7.5],d:[0,-1,0]},null);assert(!hit.surface);assert.equal(hit.hole.h,h);assert(!a.inspectionHit(model,{o:[0,20,0],d:[0,-1,0]},a.inspectionPlane(b,1.6,'z',50)).surface);
+for(const real of [true,false])assert(a.materialShaderSources(real).fragment.includes('dot(pos,sectionNormal)>sectionOffset'));
+console.log('PASS physical axes, plane directions, real distance, capsule width/length, conflicting drill metadata, visual Z inverse, surface/hole ray picking and clipped hit rejection');

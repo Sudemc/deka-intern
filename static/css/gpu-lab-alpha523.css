@@ -1,0 +1,9 @@
+#gpuLabBtn523{padding:2px 8px;border:1px solid #55736b;border-radius:5px;background:#303b39;color:#a3e1d0;font:inherit;cursor:pointer;white-space:nowrap}
+#gpuLab523[hidden]{display:none!important}
+#gpuLab523{position:fixed;right:16px;bottom:38px;z-index:1500;width:min(320px,calc(100vw - 32px));padding:12px;border:1px solid #57766c;border-radius:9px;background:#303936;color:#e2e8e5;box-shadow:0 8px 30px #0006;font-size:12px;line-height:1.45}
+#gpuLab523 header{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;font-weight:700;color:#a3e1d0}
+#gpuLab523 button{border:1px solid #63766f;border-radius:5px;background:#414e49;color:#e2e8e5;padding:3px 7px;cursor:pointer}
+#gpuLab523 dl{margin:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:5px 8px}
+#gpuLab523 dt{color:#b9c7c1}#gpuLab523 dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#gpuLab523 label{display:flex;align-items:center;gap:7px;padding:8px 0;border-top:1px solid #566761;font-weight:600}
+#gpuLab523 small{display:block;color:#bdc9c4;margin:5px 0}#gpuRoute523{color:#a3e1d0;overflow-wrap:anywhere}#gpuDetail523{overflow-wrap:anywhere}

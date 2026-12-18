@@ -1,0 +1,15 @@
+/* V10.6.22 — harmless opacity cursor, non-destructive Source Move guide. */
+.layerOpacityControl,.layerOpacityControl input[type="range"],.layerOpacityControl output{
+  cursor:default!important;
+}
+.sourceMoveGuide{
+  position:absolute;top:12px;left:50%;transform:translateX(-50%);
+  z-index:8;width:min(660px,calc(100% - 28px));display:flex;
+  flex-direction:column;align-items:center;gap:4px;
+  padding:10px 14px;border:1px solid #498fd7;border-radius:9px;
+  background:rgba(10,25,45,.96);color:#dbeafe;text-align:center;
+  pointer-events:none;box-shadow:0 10px 30px rgba(0,0,0,.28);
+}
+.sourceMoveGuide[hidden]{display:none!important}
+.sourceMoveGuide strong{font:800 12px/1.4 Segoe UI,Arial,sans-serif;color:#87caff}
+.sourceMoveGuide span{font:500 11px/1.45 Segoe UI,Arial,sans-serif;color:#dbeafe}

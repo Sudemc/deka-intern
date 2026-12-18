@@ -1,0 +1,44 @@
+/* Ardenix Viewer Alpha 3.5 — scoped Circuit branding and graphite side panels. */
+.workspaceBrand img,.productBrand img{background:transparent!important;box-shadow:none!important;padding:0!important;object-fit:contain!important}
+.startScreen .startLogoImg{background:transparent!important;border-color:transparent!important;box-shadow:none!important}
+.startScreen .startLogoImg img{width:100%!important;height:100%!important;object-fit:contain!important}
+.workspaceBrand b span,.productBrand b{color:#65c9bd!important}
+.workspaceTopbar{background:#272d31!important}
+.toolbar{background:#303539!important;border-color:#454b4f!important}
+.toolbar .tb,.toolbar .btn,.toolbar .field,.toolbar .dimBtn,.toolbar select{background:#3c4246!important;border-color:#50585c!important}
+.toolbar .tb.on,.toolbar .btn.on,.toolbar .dimBtn.on{background:#225c56!important;border-color:#50a99e!important}
+.workspace>.left,.workspace>.right{background:#303438!important;border-color:#484d51!important}
+.left .dockTitle{background:#393e42!important;border-color:#484e52!important}
+.left .layerList,.left .layerRoleGroup,.left .layerRoleBody{background:#292d31!important;scrollbar-color:#596165 #292d31!important}
+.left .layerRow,.left .layerSourceBody .layerRow{background:#292d31!important;border-bottom-color:#3d4448!important}
+.left .layerRow:hover,.left .layerSourceBody .layerRow:hover{background:#373e41!important}
+.left .layerRow.active,.left .layerSourceBody .layerRow.active{background:#344b47!important;box-shadow:inset 3px 0 0 #47baa9!important}
+.left .layerSourceGroup,.left .layerSourceBody{background:#292d31!important;border-color:#454b4e!important}
+.left .layerSourceHeader,.left .layerRoleHeader{background:#393e42!important;border-color:#4a5054!important;color:#e2e8e9!important}
+.left .layerRoleHeader:hover{background:#444a4d!important}
+.left .layerSourceGroup.manualOverlay .layerSourceHeader{background:#352a24!important}
+.left .layerSourceGroup.moving .layerSourceHeader{background:#29413f!important}
+.left .layerRoleHeader small,.left .layerOpacityControl output,.left .layerSourceHeader small{color:#aab7bb!important}
+.left .layerRoleChevron{color:#73cbbf!important}
+.left .layerRoleHeader em,#layerCount{background:#263c39!important;border-color:#49726b!important;color:#b2e2d9!important}
+.left .layerPanelControls,.left .panel{background:#303438!important;border-color:#484d51!important}
+.left .layerSearch{background:#23282b!important;border-color:#525b60!important;color:#adbbbf!important}
+.left .layerSearch:focus-within{border-color:#50a99e!important}
+.left .layerSearch button:hover{background:#3e4b4b!important}
+.left .layerRoleFilters button,.left .layerBtn,.left .layerVisibilityTools .btn{background:#3c4246!important;border-color:#555d61!important;color:#d1dadd!important}
+.left .layerRoleFilters button:hover,.left .layerBtn:hover:not(:disabled),.left .layerVisibilityTools .btn:hover{background:#485552!important;border-color:#61938b!important;color:#fff!important}
+.left .layerRoleFilters button.active,.left .layerBtn.on,.left .layerBtn.active{background:#225c56!important;border-color:#50a99e!important;color:#fff!important}
+.right #normalRightPanel .inspect,.right .viewerInspectorCard{background:#292d31!important;border-color:#484f53!important;color:#e4ebec!important}
+.right #normalRightPanel .inspect h3{background:#393e42!important;border-color:#4a5054!important;color:#f0f4f4!important}
+.right #normalRightPanel .inspect .kv,.right #normalRightPanel .inspect .workspaceNotice{border-color:#434a4e!important}
+.right #normalRightPanel .inspect .kv span:first-child,.right #normalRightPanel .inspect .small,.right #normalRightPanel .inspect .workspaceNotice{color:#b3c0c4!important}
+.right #normalRightPanel .inspect .workspaceNotice.warn{color:#f0a57f!important}
+.right #normalRightPanel .inspect .workspaceNotice.ok{color:#6ee7b7!important}
+.right .viewerInspectorIdentity small{color:#79d2c6!important}
+.right .viewerInspectorIdentity span,.right .viewerInspectorMetrics small{color:#b3c0c4!important}
+.right .viewerInspectorMetrics{background:#252a2e!important;border-color:#464d51!important}
+.right .viewerInspectorMetrics>div{border-right-color:#464d51!important}
+.right .viewerInspectorActions button{background:#3c4246!important;border-color:#555d61!important;color:#e0e7e9!important}
+.right .viewerInspectorActions button:hover{background:#40524e!important;border-color:#61938b!important;color:#fff!important}
+.right .projectPackageDetails summary{color:#dce5e7!important}
+.right .contextCount{background:#263c39!important;border-color:#49726b!important;color:#b2e2d9!important}

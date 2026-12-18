@@ -1,0 +1,41 @@
+/* Scoped Alpha 4.6: project safety and 3D options only. */
+#compareSessionPrompt{background:rgba(13,21,19,.70)!important}
+#compareSessionPrompt .compareSessionPromptCard{background:linear-gradient(180deg,#42494b,#303937)!important;border-color:#697e76!important;color:#f1f5f2!important;box-shadow:0 28px 90px rgba(10,22,18,.48)!important}
+#compareSessionPrompt .compareSessionPromptHead small{color:#86d8c4!important}
+#compareSessionPrompt .compareSessionPromptCard>p{color:#e0e7e4!important}
+#compareSessionPrompt #compareSessionPromptMeta{background:#303837!important;border-color:#63756e!important;color:#d2e0d9!important}
+#compareSessionPrompt #compareSessionPromptClose,#compareSessionPrompt #compareSessionPromptCancel{background:#424b48!important;border:1px solid #74877e!important;color:#f1f5f2!important;-webkit-text-fill-color:#f1f5f2!important;box-shadow:none!important}
+#compareSessionPrompt #compareSessionPromptSave{background:#207e68!important;border:1px solid #57ac94!important;color:#fff!important;-webkit-text-fill-color:#fff!important;box-shadow:none!important}
+#compareSessionPrompt #compareSessionPromptSave:hover:not(:disabled){background:#17634f!important}
+#compareSessionPrompt #compareSessionPromptCancel:hover:not(:disabled),#compareSessionPrompt #compareSessionPromptClose:hover{background:#52635b!important}
+#compareSessionPrompt #compareSessionPromptDiscard{background:#663b40!important;border:1px solid #b06a71!important;color:#ffe5e6!important;-webkit-text-fill-color:#ffe5e6!important}
+#compareSessionPrompt #compareSessionPromptDiscard:hover:not(:disabled){background:#82464b!important}
+#compareSessionPrompt .compareSessionPromptActions button:disabled{background:#353e3a!important;border-color:#64716a!important;color:#a0aea7!important;-webkit-text-fill-color:#a0aea7!important;box-shadow:none!important;cursor:not-allowed!important}
+#compareSessionPrompt button:focus-visible{outline:2px solid #86d8c4!important;outline-offset:2px!important}
+#bareBoard4 .bareOptionsTitle{display:flex;align-items:center;justify-content:space-between;font-size:16px;font-weight:650;gap:8px;margin-bottom:10px}
+#bareBoard4 .bareOptionsTitle small{font-weight:400}
+#bareBoard4 .bareTabs46{display:flex;gap:5px;margin-bottom:12px}
+#bareBoard4 .bareTabs46 button{flex:1;font-weight:600}
+#bareBoard4 .bareTabs46 button[aria-pressed=true]{background:#326c5d;border-color:#83cbb8}
+#bareBoard4 aside section[hidden]{display:none!important}
+#bareBoard4 aside section>label,#bareBoard4 aside details>label:not(.bareCheck){display:grid;gap:5px;margin:9px 0;font-weight:600}
+#bareBoard4 aside details{background:#3d4543;border:1px solid #65736d;border-radius:5px;margin:7px 0;padding:8px 10px}
+#bareBoard4 aside summary{cursor:pointer;font-weight:600;color:#e7f1ed;padding:3px 0;overflow-wrap:anywhere}
+#bareBoard4 aside details[open] summary{border-bottom:1px solid #63716b;padding-bottom:9px;margin-bottom:8px}
+#bareBoard4 aside input[type=range]{width:100%;accent-color:#60c3ad;cursor:pointer}
+#bareBoard4 #bareZLabel46{color:#a3e6d5;font-weight:700}
+#bareBoard4 #bareDiagnostics46{overflow-wrap:anywhere;margin-top:8px}
+#bareBoard4 #bareReset46{width:100%;margin-top:10px}
+#bareCube46{position:absolute;right:12px;top:12px;width:100px;background:rgba(30,39,35,.88);border:1px solid #62756a;border-radius:6px;padding:5px;z-index:2;user-select:none}
+#bareCube46 svg{display:block;width:100%;height:auto}#bareCube46 [data-dir]{cursor:pointer}#bareCube46 path[data-dir]:hover,#bareCube46 path[data-dir]:focus-visible{fill:#368a74;stroke:#aff5dd;stroke-width:2}
+#bareCube46 .bareCubeBack{display:flex;gap:2px}#bareCube46 .bareCubeBack button{font-size:10px;padding:4px 2px;flex:1}
+#bareNotice4{right:126px}
+@media(max-width:800px){#bareCube46{width:76px;right:6px}#bareNotice4{right:89px}}
+/* Reachable engineering/print dialogs retain their light surfaces. */
+:is(#printModal,#sourcePropertiesModal,#measurementPropertiesModal,#engineeringNoteModal){--ui-light-surface:#f7faf8;--ui-light-surface-2:#ecf3ef;--ui-light-control:#fff;--ui-light-border:#a6bab0;--ui-light-border-soft:#cbdad2;--ui-light-text:#20342e;--ui-light-text-soft:#36544a;--ui-light-muted:#60786e;--ui-light-disabled-bg:#e4ede8;--ui-light-disabled-border:#bdcfc5;--ui-light-disabled-text:#657b70}
+:is(#printModal,#sourcePropertiesModal,#measurementPropertiesModal,#engineeringNoteModal) :is(.printModal,.editToolsModal){background:#f7faf8!important;border-color:#a6bab0!important;color:#20342e!important}
+:is(#sourcePropertiesModal,#measurementPropertiesModal,#engineeringNoteModal) .primary:not(:disabled),#printModal #printOk:not(:disabled){background:#207e68!important;border-color:#408f78!important;color:#fff!important;-webkit-text-fill-color:#fff!important;box-shadow:none!important}
+:is(#sourcePropertiesModal,#measurementPropertiesModal,#engineeringNoteModal) .primary:hover:not(:disabled),#printModal #printOk:hover:not(:disabled){background:#17634f!important}
+:is(#printModal,#sourcePropertiesModal,#measurementPropertiesModal,#engineeringNoteModal) :is(input,button,select,textarea):focus-visible{outline:2px solid #319c82!important;box-shadow:none!important}
+:is(#printModal,#sourcePropertiesModal,#measurementPropertiesModal,#engineeringNoteModal) :is(input[type=radio],input[type=checkbox]){accent-color:#207e68}
+:is(#printModal,#sourcePropertiesModal,#measurementPropertiesModal,#engineeringNoteModal) :is(.btn:not(.danger),.modalCloseX):hover:not(:disabled){background:#e2f1e8!important;border-color:#78b39e!important;color:#245a48!important}

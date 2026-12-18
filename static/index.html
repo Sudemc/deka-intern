@@ -1,0 +1,1088 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ardenix-app-version" content="1.0.0-alpha.5.2.6">
+  <title>Deka Gerber Viewer V1.0.0 Alpha 5.2.6</title>
+  <link rel="icon" href="/static/assets/favicon.ico?v=100alpha526deka" sizes="any">
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/assets/favicon-16.png?v=100alpha526deka">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/assets/favicon-32.png?v=100alpha526deka">
+  <link rel="icon" type="image/png" sizes="48x48" href="/static/assets/favicon-48.png?v=100alpha526deka">
+  <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png?v=100alpha526deka">
+  <link rel="stylesheet" href="/static/css/app.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/ui-v980.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/assembly-v987.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/ui-v988.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/ui-v989.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/ui-v9810.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/compare-v987.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/renderer-v2.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/smart-dimension-v1063.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-ux-v1064.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/layer-inspector-v1065.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/gpu-overlap-v1066.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-workspace-v1067.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/measurement-report-v10615.css?v=100alpha526">
+    <link rel="stylesheet" href="/static/css/ux-shell-v10620.css?v=100alpha526">
+    <link rel="stylesheet" href="/static/css/open-modules-v10621.css?v=100alpha526">
+    <link rel="stylesheet" href="/static/css/menu-hover-v10625.css?v=100alpha526">
+    <link rel="stylesheet" href="/static/css/source-move-v10622.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha2.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha35-brand.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha36-readability.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha37-landing.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha40.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha46.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha47.css?v=100alpha526">
+    <link rel="stylesheet" href="/static/css/viewer-alpha49.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/viewer-alpha51.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/transform-alpha511.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/source-import-alpha52.css?v=100alpha526">
+  <link rel="stylesheet" href="/static/css/gpu-lab-alpha523.css?v=100alpha526">
+</head>
+<body>
+<dialog id="importChoice52" aria-labelledby="importTitle52">
+  <form method="dialog" class="importCard52">
+    <h2 id="importTitle52">Dosya yükleme</h2>
+    <p id="importFile52" data-i18n-raw class="importFile52"></p><p id="importCurrent52"></p>
+    <label class="importOption52"><input type="radio" name="importMode52" id="importNew52" checked><span><b>Yeni kaynak olarak ekle</b><small>Bağımsız Gerber / stencil grubu, hizalama ve karşılaştırma.</small></span></label>
+    <label class="importOption52"><input type="radio" name="importMode52" id="importMerge52"><span><b>Mevcut kaynağa katman ekle</b><small>Eksik katmanları mevcut gruba dahil et.</small></span></label>
+    <select id="importTarget52" aria-label="Hedef kaynak" hidden></select>
+    <label class="importOption52"><input type="radio" name="importMode52" id="importReplace52"><span><b>Yeni çalışma alanı oluştur</b><small>Mevcut alanı kapat ve yeni dosyayı aç.</small></span></label>
+    <label class="importKindRow52">Dosya türü <select id="importKind52"><option value="gerber">Gerber</option><option value="stencil">Stencil / Elek</option><option value="drill">Drill / Rout</option></select></label>
+    <p id="importNote52" role="status"></p>
+    <div class="importActions52"><button type="submit" value="cancel">İptal</button><button type="submit" value="load" id="importGo52" class="primary">Yükle</button></div>
+  </form>
+</dialog>
+
+<section class="startScreen" id="startScreen">
+  <div class="landingScrollProgress" aria-hidden="true"><i id="landingScrollProgressBar"></i></div>
+  <div class="startShell">
+    <header class="startNav">
+      <div class="startBrand">
+        <span class="startLogoImg"><img src="/static/assets/deka-bird-icon.png?v=100alpha526deka" alt="Deka"></span>
+        <div><b>Deka Gerber Viewer</b><small>Gerber · Drill · Ölçüm</small></div>
+      </div>
+      <nav>
+        <button type="button" data-start-mode="gerber">Viewer</button>
+        <button type="button" data-start-open="workspace">Projeler</button>
+        <select id="startLanguage526" aria-label="Dil"><option value="tr">Türkçe</option><option value="en">English</option><option value="de">Deutsch</option></select>
+      </nav>
+    </header>
+
+<section class="landingHero startHero" id="landingHero" aria-labelledby="landingHeroTitle">
+  <div class="heroCopy" data-reveal>
+    <div class="startBadge"><span>V1.0.0 Alpha 5.2.6</span> Gerber Viewer</div>
+    <div class="heroKicker"><span></span> PCB · GERBER · DRILL</div>
+    <h1 id="landingHeroTitle">Projelerinizi açın,<br><span>incelemeye devam edin.</span></h1>
+    <p class="heroLead">Gerber/ZIP/RAR verisini görüntüleyin veya bir Deka projesini kaldığınız yerden açın. Katmanları inceleyin, ölçün ve hizalayın.</p>
+    <div class="heroActions">
+      <button class="landingCta landingCtaPrimary" id="heroUploadCta" type="button" data-landing-action="upload">
+        <span>Gerber / ZIP / RAR Aç</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+      <button class="landingCta landingCtaSecondary" type="button" data-start-open="workspace">
+        <span>.arxcam Projesi Aç</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      </button>
+    </div>
+    <div class="heroSignals" aria-label="Product highlights">
+      <span><b>.arxcam</b> kalıcı proje</span>
+      <span><b>2D</b> katman inceleme</span>
+      <span><b>mm / mil</b> ölçüm</span>
+    </div>
+  </div>
+
+  <div class="heroVisual" data-reveal data-reveal-delay="120" aria-label="Deka engineering dashboard preview">
+    <div class="heroGlow" aria-hidden="true"></div>
+    <div class="productFrame">
+      <div class="productFrameTop">
+        <div class="productBrand"><img src="/static/assets/deka-bird-icon.png?v=100alpha526deka" alt=""><span>DEKA <b>VIEWER</b></span></div>
+        <div class="productWindowDots"><i></i><i></i><i></i></div>
+      </div>
+      <div class="productFrameBody">
+        <aside class="productRail" aria-hidden="true"><i class="active"></i><i></i><i></i><i></i><i></i></aside>
+        <div class="productCanvas">
+          <div class="productToolbar"><span></span><span></span><span></span><span></span><em></em></div>
+          <div class="productBoard" aria-hidden="true">
+            <i class="trace t1"></i><i class="trace t2"></i><i class="trace t3"></i><i class="trace t4"></i>
+            <b class="pad p1"></b><b class="pad p2"></b><b class="pad p3"></b><b class="pad p4"></b><b class="pad p5"></b><b class="pad p6"></b>
+            <span class="boardLabel">PCB CAM VIEW</span>
+          </div>
+          <div class="productStatus"><span>Layer View</span><span>Zoom</span><span>Demo</span></div>
+        </div>
+        <aside class="analysisMini">
+          <small>VIEWER PREVIEW</small>
+          <strong>Layer inspection</strong>
+          
+          <div class="analysisLine"><span>Outline</span><i class="ok"></i></div>
+          <div class="analysisLine"><span>Drill</span><i class="ok"></i></div>
+          <div class="analysisLine"><span>Minimum feature</span><i></i></div>
+        </aside>
+      </div>
+    </div>
+
+
+  </div>
+
+
+</section>
+
+
+
+<section class="startDrop landingUpload" id="startUploadSection" aria-labelledby="startDropTitle" data-reveal>
+  <div class="uploadPulse" aria-hidden="true"><div class="startDropIcon"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5"/></svg></div></div>
+  <span class="sectionEyebrow">HIZLI BAŞLANGIÇ</span>
+  <div class="uploadModeBar" id="uploadModeBar" hidden>
+    <span>Aktif akış: <b id="uploadModeName">Gerber Viewer</b></span>
+    <button type="button" id="startModeReset" aria-label="Ana yükleme seçeneklerine dön">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6M9 12h10"/></svg>
+      Tüm seçeneklere dön
+    </button>
+  </div>
+  <h2 id="startDropTitle">Gerber dosyanızı çalışma alanına taşıyın.</h2>
+  <p id="startDropHint">ZIP/RAR, klasör veya çoklu Gerber/Drill dosyası seçin. Deka katmanları tarayıp ilgili çalışma alanını hazırlar.</p>
+  <div class="uploadGuide" aria-label="Upload workflow">
+    <span><b>1</b><small>Dosyayı seç</small></span><i></i><span><b>2</b><small>Katmanları tara</small></span><i></i><span><b>3</b><small>Workspace’i aç</small></span>
+  </div>
+  <div class="startActions">
+    <button class="startPrimary landingPrimaryAction" id="startFiles" type="button"><span>Gerber / ZIP / RAR Seç</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <button class="startSecondary startStencilImport" id="startStencilFiles" type="button">Stencil / Elek Seç</button>
+    <button class="startSecondary" id="startFolder" type="button">Gerber Klasörü Seç</button>
+  </div>
+  <div class="startFormats" id="startFormats">Gerber / Drill · GBR, GBX, GER, ZIP, RAR, DRL, XLN</div>
+  <div class="uploadArrow" aria-hidden="true"><span>PRIMARY ACTION</span><svg viewBox="0 0 90 54"><path d="M87 4C58 6 50 34 13 39M13 39l12-10M13 39l15 5"/></svg></div>
+</section>
+
+
+  </div>
+</section>
+<div class="app">
+  <div class="workspaceTopbar">
+    <div class="workspaceBrand"><img src="/static/assets/deka-bird-icon.png?v=100alpha526deka" alt="Deka"><div><b>DEKA <span>VIEWER</span></b><small id="workspaceModeLabel">Gerber Viewer</small></div></div>
+    <div class="workspaceProject"><span>▰</span><small>Aktif Proje</small><b id="workspaceProjectChip">Aktif proje yok</b><span class="workspaceContextBadge" id="workspaceContextBadge">GERBER VIEWER</span><div class="compareSessionStatus" id="compareSessionStatus" hidden aria-label="Compare session status"></div></div>
+  </div>
+  <div class="menubar">
+    <div class="menu" id="fileMenuRoot">Dosya
+      <div class="menuPanel">
+        <div class="menuItem" data-action="new"><span>New</span><span>Ctrl+N</span></div>
+        <div class="menuItem" data-action="open"><span>Open Gerber / ZIP / RAR...</span><span>Ctrl+O</span></div>
+        <div class="menuItem" data-action="open-folder"><span>Open Folder...</span><span>Ctrl+F4</span></div>
+        <div class="menuItem" data-action="open-workspace"><span>Open Deka Project...</span><span>Ctrl+Shift+O</span></div>
+        <div class="menuItem hasSub"><span>Son Projeler</span><span class="subArrow">›</span><div class="subPanel recentMenuPanel" id="recentMenuPanel"><div class="menuItem disabled"><span>Henüz kayıt yok.</span></div></div></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" id="menuSaveProject" data-action="save-workspace"><span>Save Project</span><span>Ctrl+S</span></div>
+        <div class="menuItem" id="menuSaveProjectAs" data-action="save-workspace-as"><span>Save Project As...</span><span>Ctrl+Shift+S</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem hasSub"><span>Import Gerber / Drill</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="import-gerber"><span>Gerber / ZIP / RAR...</span><span>F2</span></div>
+            <div class="menuItem" data-action="import-stencil"><span>Stencil / Elek...</span></div>
+            <div class="menuItem" data-action="import-drill"><span>Drill &amp; Rout...</span><span>Shift+F2</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub"><span>Dışa Aktar</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="export-png"><span>Viewport PNG...</span></div>
+            <div class="menuItem" data-action="export-json"><span>Project Snapshot JSON...</span></div>
+          </div>
+        </div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="properties"><span>Project Properties</span><span>Alt+Enter</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="print"><span>Print...</span><span>Ctrl+P</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="exit"><span>Exit</span><span>Alt+F4</span></div>
+      </div>
+    </div>
+    <div class="menu" id="editMenuRoot">Düzenle
+      <div class="menuPanel editMenuPanel">
+        <div class="menuItem" data-action="edit-undo" id="editUndoItem"><span id="editUndoLabel">Undo</span><span>Ctrl+Z</span></div>
+        <div class="menuItem" data-action="edit-redo" id="editRedoItem"><span id="editRedoLabel">Redo</span><span>Ctrl+Y</span></div>
+        <div class="menuItem" data-action="edit-repeat" id="editRepeatItem"><span id="editRepeatLabel">Repeat Last Action</span><span>Ctrl+R</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem hasSub" data-edit-section="layer-transform"><span>Seçili katmanları dönüştür</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-transform-command511="move"><span>Taşı / Hizala</span><span>M</span></div><div class="menuItem" data-action="edit-layer-rotate-cw"><span>Seçim · 90° Saat Yönü</span></div>
+            <div class="menuItem" data-action="edit-layer-rotate-ccw"><span>Seçim · 90° Saat Yönü Tersi</span></div>
+            <div class="menuItem" data-action="edit-layer-mirror-x"><span>Seçim · Mirror X (Sol ↔ Sağ)</span></div>
+            <div class="menuItem" data-action="edit-layer-mirror-y"><span>Seçim · Mirror Y (Üst ↔ Alt)</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub" data-edit-section="source"><span>Kaynak özellikleri / kilit</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="edit-source-properties"><span>Source Properties...</span><span>Alt+Enter</span></div>
+            <div class="menuItem" data-action="edit-source-move"><span>Move / Align Source</span></div>
+            <div class="menuItem" data-action="edit-source-rotate-cw"><span>TÜM KAYNAK · Rotate 90° Clockwise</span></div>
+            <div class="menuItem" data-action="edit-source-rotate-ccw"><span>TÜM KAYNAK · Rotate 90° Counter-clockwise</span></div>
+            <div class="menuItem" data-action="edit-source-mirror-x"><span>TÜM KAYNAK · Mirror X (Sol ↔ Sağ)</span></div>
+            <div class="menuItem" data-action="edit-source-mirror-y"><span>TÜM KAYNAK · Mirror Y (Üst ↔ Alt)</span></div>
+            <div class="menuItem" data-action="edit-source-reset"><span>Reset Source Transform</span></div>
+            <div class="menuSep"></div>
+            <div class="menuItem" data-action="edit-source-lock"><span id="editSourceLockLabel">Lock Source</span></div>
+            <div class="menuItem" data-action="edit-source-unlock"><span>Unlock Source</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub" data-edit-section="layers"><span>Layer View Operations</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="edit-layer-solo"><span>Solo Current Layer</span></div>
+            <div class="menuItem" data-action="edit-layer-show-all"><span>Show All Layers</span><span>Ctrl+0</span></div>
+            <div class="menuItem" data-action="edit-layer-hide-others"><span>Hide All Other Layers</span></div>
+            <div class="menuItem" data-action="edit-layer-invert"><span>Invert Visibility</span></div>
+            <div class="menuItem" data-action="edit-layer-reset-visibility"><span>Reset Layer Visibility</span></div>
+            <div class="menuSep"></div>
+            <div class="menuItem" data-action="edit-layer-reset-colors"><span>Reset Layer Colors</span></div>
+            <div class="menuItem" data-action="edit-layer-reset-opacity"><span>Reset Layer Opacity</span></div>
+            <div class="menuSep"></div>
+            <div class="menuItem" data-action="edit-layer-up"><span>Move Layer Up</span></div>
+            <div class="menuItem" data-action="edit-layer-down"><span>Move Layer Down</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub" data-edit-section="measurement"><span>Measurement &amp; Markup</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="edit-measure-properties"><span>Edit Selected Measurement...</span></div>
+            <div class="menuItem" data-action="edit-measure-style"><span>Apply Current Style to Selection</span></div>
+            <div class="menuItem" data-action="edit-measure-delete"><span>Delete Selected Measurement</span><span>Delete</span></div>
+            <div class="menuItem" data-action="edit-measure-clear"><span>Delete All Measurements</span></div>
+            <div class="menuItem" data-action="edit-measure-lock"><span>Lock Measurements</span></div>
+            <div class="menuItem" data-action="edit-measure-unlock"><span>Unlock Measurements</span></div>
+            <div class="menuSep"></div>
+            <div class="menuItem" data-action="edit-note-add"><span>Add Note / Marker...</span><span>N</span></div>
+            <div class="menuItem" data-action="edit-note-manage"><span>Edit Nearest Note...</span></div>
+            <div class="menuItem" data-action="edit-note-clear"><span>Clear Notes / Markers</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub" data-edit-section="copy"><span>Copy Information</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="edit-copy-cursor"><span>Copy Cursor Coordinates</span><span>Ctrl+Shift+C</span></div>
+            <div class="menuItem" data-action="edit-copy-measure"><span>Copy Selected Measurement</span></div>
+            <div class="menuItem" data-action="edit-copy-layer"><span>Copy Layer Information</span></div>
+            <div class="menuItem" data-action="edit-copy-source"><span>Copy Source Transform</span></div>
+          </div>
+        </div>
+        <div class="menuSep" data-edit-section="compare-divider"></div>
+        <div class="menuItem hasSub" data-edit-section="gerber-compare"><span>Gerber Compare Operations</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="edit-compare-swap"><span>Swap Single ↔ Panel</span></div>
+            <div class="menuItem" data-action="edit-compare-reset-alignment"><span>Reset Overlay Alignment</span></div>
+            <div class="menuItem" data-action="edit-compare-clear-origins"><span>Clear Origins</span></div>
+            <div class="menuItem" data-action="edit-compare-overlay"><span>Show Overlay</span></div>
+            <div class="menuItem" data-action="edit-compare-diff"><span>Show Differences Only</span></div>
+            <div class="menuItem" data-action="edit-compare-hide-diffs"><span>Hide Difference Highlights</span></div>
+            <div class="menuItem" data-action="edit-compare-clear"><span>Clear Compare Session</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub" data-edit-section="stencil-compare"><span>Stencil Compare Operations</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="edit-stencil-reset-pcb-origin"><span>Reset PCB Origin</span></div>
+            <div class="menuItem" data-action="edit-stencil-reset-origin"><span>Reset Stencil Origin</span></div>
+            <div class="menuItem" data-action="edit-stencil-reset-orientation"><span>Reset Stencil Orientation</span></div>
+            <div class="menuItem" data-action="edit-stencil-rotate-90"><span>Rotate Stencil 90°</span></div>
+            <div class="menuItem" data-action="edit-stencil-mirror-x"><span title="X koordinatını ters çevirir: Sol ↔ Sağ">Mirror Stencil X</span></div>
+            <div class="menuItem" data-action="edit-stencil-mirror-y"><span title="Y koordinatını ters çevirir: Üst ↔ Alt">Mirror Stencil Y</span></div>
+            <div class="menuSep"></div>
+            <div class="menuItem" data-action="edit-stencil-overlay"><span>Show Overlay</span></div>
+            <div class="menuItem" data-action="edit-stencil-diff"><span>Show Differences Only</span></div>
+            <div class="menuItem" data-action="edit-stencil-clear"><span>Clear Stencil Compare Session</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="menu viewerOnlyMenu" id="viewerViewMenu">Görünüm
+      <div class="menuPanel">
+        <div class="menuItem" data-action="viewer-fit-board"><span>Kartı Sığdır</span><span>Home</span></div>
+        <div class="menuItem" data-action="viewer-fit-data"><span>Tüm Veriyi Sığdır</span></div>
+        <div class="menuItem" data-action="viewer-fit-layer"><span>Aktif Katmanı Sığdır</span></div>
+        <div class="menuItem" data-action="viewer-zoom-window"><span>Pencereyle Zoom</span><span>Z</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="viewer-view-back"><span>Önceki Görünüm</span><span>Alt+←</span></div>
+        <div class="menuItem" data-action="viewer-view-forward"><span>Sonraki Görünüm</span><span>Alt+→</span></div>
+        <div class="menuItem" data-action="viewer-zoom-in"><span>Zoom In</span><span>+</span></div>
+        <div class="menuItem" data-action="viewer-zoom-out"><span>Zoom Out</span><span>−</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem hasSub" title="Yalnızca kamera/görünüm yönü değişir; Gerber katman geometrisini değiştirmez."><span>Tüm Ekran Yönü (Sadece Görünüm)</span><span class="subArrow">›</span><div class="subPanel">
+          <div class="menuItem" data-action="viewer-rotate-left"><span>Görünümü 90° Sola Döndür</span></div><div class="menuItem" data-action="viewer-rotate-right"><span>Görünümü 90° Sağa Döndür</span></div>
+          <div class="menuItem" data-action="viewer-mirror-horizontal"><span>Görünümü Yatay Aynala</span></div><div class="menuItem" data-action="viewer-mirror-vertical"><span>Görünümü Dikey Aynala</span></div><div class="menuSep"></div>
+          <div class="menuItem" data-action="viewer-side-top"><span>Üst Yüz</span></div><div class="menuItem" data-action="viewer-side-bottom"><span>Alt Yüz</span></div><div class="menuItem" data-action="viewer-orientation-reset"><span>Yönü Sıfırla</span></div>
+        </div></div>
+        <div class="menuSep"></div>
+        <div class="menuItem hasSub"><span>Gerber Görünüm Modu</span><span id="viewerDisplayModeStatus">Filled</span><div class="subPanel">
+          <div class="menuItem on" role="menuitemradio" aria-checked="true" data-viewer-display-mode="filled" data-action="viewer-display-filled"><span>Filled</span><span>Gerçek dolgu</span></div>
+          <div class="menuItem" role="menuitemradio" aria-checked="false" data-viewer-display-mode="outline" data-action="viewer-display-outline"><span>Outline</span><span>Filled sınırları · dolgusuz</span></div>
+          <div class="menuItem" role="menuitemradio" aria-checked="false" data-viewer-display-mode="centerline" data-action="viewer-display-centerline"><span>Centerline</span><span>Draw / trace merkezi · region dolgusuz</span></div>
+        </div></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="viewer-grid"><span>Grid</span></div>
+        <div class="menuItem" data-action="viewer-units"><span>Units: mm / inch</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="viewer-left-panel"><span>Layers Panel</span><span>Ctrl+Shift+L</span></div>
+        <div class="menuItem" data-action="viewer-right-panel"><span>Inspector Panel</span><span>Ctrl+Shift+R</span></div>
+        <div class="menuItem" data-action="viewer-focus"><span>Canvas Focus Mode</span><span>Ctrl+Space</span></div>
+      </div>
+    </div>
+    <div class="menu viewerOnlyMenu" id="viewerToolsMenu">Araçlar
+      <div class="menuPanel">
+        <div class="menuItem" data-action="viewer-select"><span>Select / Inspect</span><span>Esc</span></div>
+        <div class="menuItem" data-action="viewer-pan"><span>Pan</span><span>P</span></div>
+        <div class="menuItem" data-action="viewer-inspect"><span>Object Inspector</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="viewer-measure"><span>Measurement Tools</span><span>D</span></div>
+        <div class="menuItem" data-action="viewer-note"><span>Add Engineering Note</span><span>N</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="viewer-screenshot"><span>Viewport Screenshot</span><span>PNG</span></div>
+        <div class="menuItem" data-action="print"><span>Print...</span><span>Ctrl+P</span></div>
+        <div class="menuSep" data-diagnostic></div>
+        <div class="menuItem hasSub" data-diagnostic><span>Diagnostics</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="viewer-diagnostics-renderer"><span>GPU Renderer</span></div>
+            <div class="menuItem" data-action="viewer-diagnostics-benchmark"><span>Pan / Zoom Torture Test</span></div>
+            <div class="menuItem" data-action="viewer-diagnostics-audit"><span>Render Audit / D-Code Explorer</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="menu viewerOnlyMenu" id="viewerReportsMenu">Reports
+      <div class="menuPanel">
+        <div class="menuItem" data-action="report-measurements"><span>Measurement Report...</span><span>R</span></div>
+        <div class="menuItem" data-action="report-print-all"><span>Print / Save PDF...</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="report-return-viewer"><span>Return to Viewer</span><span>Esc</span></div>
+      </div>
+    </div>
+    <div class="menu moduleContextMenu" data-compare-menu="gerber">Gerber Compare
+      <div class="menuPanel compareContextMenuPanel" id="gerberCompareMenuPanel">
+        <div class="menuItem" data-action="compare-setup"><span>Gerber Compare Başlat...</span></div>
+      </div>
+    </div>
+    <div class="menu moduleContextMenu" data-compare-menu="stencil">Stencil Compare
+      <div class="menuPanel compareContextMenuPanel" id="stencilCompareMenuPanel">
+        <div class="menuItem" data-action="stencil-setup"><span>Stencil Compare Başlat...</span></div>
+      </div>
+    </div>
+    <div class="menu moduleContextMenu" id="assemblyTopMenu">Assembly
+      <div class="menuPanel">
+        <div class="menuItem" data-action="assembly-open"><span>Assembly / Placement Workspace</span><span>Ctrl+Shift+A</span></div>
+        <div class="menuItem" data-action="assembly-import-pnp"><span>Pick &amp; Place İçe Aktar...</span></div>
+        <div class="menuItem" data-action="assembly-review"><span>Komponent Adaylarını İncele</span></div>
+      </div>
+    </div>
+    <div class="menu" id="analyzeMenuRoot">Analiz
+      <div class="menuPanel analyzeMenuPanel">
+        <div class="menuItem" data-action="analyze-dashboard"><span>Analysis Dashboard...</span><span>F8</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem hasSub"><span>Project Overview</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="analyze-board-dimensions"><span>Board Dimensions</span></div>
+            <div class="menuItem" data-action="analyze-layer-statistics"><span>Layer Statistics</span></div>
+            <div class="menuItem" data-action="analyze-object-count"><span>Object Count Summary</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub"><span>Gerber / Drill Analysis</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="analyze-drill-summary"><span>Drill Summary</span></div>
+            <div class="menuItem" data-action="analyze-hole-distribution"><span>Hole Size Distribution</span></div>
+            <div class="menuItem" data-action="analyze-aperture-table"><span>Aperture / D-Code Table</span></div>
+            <div class="menuSep"></div>
+            <div class="menuItem" data-action="analyze-outline-validation"><span>Outline Validation</span></div>
+            <div class="menuItem" data-action="analyze-duplicate-geometry"><span>Duplicate Geometry Check</span></div>
+            <div class="menuItem" data-action="analyze-small-features"><span>Small Feature Detection</span></div>
+          </div>
+        </div>
+        <div class="menuItem hasSub" data-analyze-scope="stencil"><span>Stencil Analysis</span><span class="subArrow">›</span>
+          <div class="subPanel">
+            <div class="menuItem" data-action="analyze-stencil-stats" data-analyze-scope="stencil"><span>Aperture Statistics</span></div>
+            <div class="menuItem" data-action="analyze-stencil-paste-area" data-analyze-scope="stencil"><span>Paste Area Summary</span></div>
+            <div class="menuItem" data-action="analyze-stencil-ratio" data-analyze-scope="stencil"><span>Area / Aspect Ratio Check</span></div>
+            <div class="menuSep"></div>
+            <div class="menuItem" data-action="analyze-stencil-reduction" data-analyze-scope="stencil"><span>Reduction Summary</span></div>
+            <div class="menuItem" data-action="analyze-stencil-window" data-analyze-scope="stencil"><span>Window-Pane Summary</span></div>
+            <div class="menuItem" data-action="analyze-stencil-modified" data-analyze-scope="stencil"><span>Modified Apertures</span></div>
+            <div class="menuItem" data-action="analyze-stencil-validation" data-analyze-scope="stencil"><span>Stencil Validation</span></div>
+          </div>
+        </div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="analyze-export-json"><span>Export Analysis JSON...</span></div>
+        <div class="menuItem" data-action="analyze-report"><span>Generate Full Analysis Report...</span><span>PDF</span></div>
+      </div>
+    </div>
+    <div class="menu moduleContextMenu" id="threeDTopMenu">3D
+      <div class="menuPanel">
+        <div class="menuItem" data-action="phone-share"><span>Phone QR Preview...</span></div>
+        <div class="menuSep"></div>
+        <div class="menuItem" data-action="pcb-3d"><span id="menu3dPreviewLabel">3D PCB Preview...</span><span>Viewer</span></div>
+        <div class="menuItem" data-action="import-step"><span>Import STEP / GLB...</span><span>V9.8.17</span></div>
+      </div>
+    </div>
+    <div class="menu" id="helpMenuRoot">Help
+      <div class="menuPanel">
+        <div class="menuItem" data-action="system-test"><span>Modül Test Merkezi...</span><span>V9.8.17</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="toolbar" aria-label="CAM workspace toolbar">
+    <button type="button" class="tb" id="bareOpen4" title="3D Bare Board / PCB üretim önizleme">3D</button>
+    <button class="tb" id="openBtn" title="Open Project / Gerber" aria-label="Open Project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h6l2-2h4.5a2 2 0 0 1 2 2v1H6a2 2 0 0 0-1.9 1.4L2.8 14V9.5a2 2 0 0 1 .7-2Z"/><path d="M5.9 9h14.6l-2.7 8.5a2 2 0 0 1-1.9 1.4H3.6a1.4 1.4 0 0 1-1.3-1.8l1.8-6.7A2 2 0 0 1 5.9 9Z"/></svg></button><button class="tb" id="saveBtn" title="Save Project (Ctrl+S)" aria-label="Save Project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h11l3 3V20H5z"/><path d="M8 3.5v6h8v-6M8 20v-7h8v7"/></svg></button><button class="tb" id="fitBtn" title="Fit to View" aria-label="Fit to View"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg></button><button class="tb" id="panBtn" title="Pan (P)" aria-label="Pan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 11V6.8a1.5 1.5 0 0 1 3 0V11M11.5 10V5.7a1.5 1.5 0 0 1 3 0V10M14.5 10V7a1.5 1.5 0 0 1 3 0v6M8.5 9.5a1.5 1.5 0 0 0-3 0v4.2c0 4.2 2.5 6.8 6.5 6.8h1.2c4.2 0 6.3-2.7 6.3-7V10a1.5 1.5 0 0 0-2-1.4"/></svg></button><button class="tb" id="measureBtn" title="Measure (D)" aria-label="Measure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 18 13-13 2 2L7 20z"/><path d="m13 8 3 3M10 11l2 2M7 14l3 3"/></svg></button><button class="tb" id="hoverBtn" title="Inspect" aria-label="Inspect"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5M10.5 7.5v6M7.5 10.5h6"/></svg></button><button class="tb" id="shotBtn" title="Viewport Screenshot PNG" aria-label="Viewport Screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h4l1.5-2h5L16 8h4v11H4z"/><circle cx="12" cy="13.5" r="3.5"/></svg></button><button class="tb" id="printBtn" title="Print Options" aria-label="Print"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><path d="M7 14h10v7H7z"/></svg></button>
+    <span id="transformTools511" hidden><span class="sep"></span><button class="tb" type="button" data-transform511="move" title="Taşı / Hizala (M)" aria-label="Taşı / Hizala"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/></svg></button><button class="tb" type="button" data-transform511="rotate" title="Geometriyi döndür" aria-label="Geometriyi döndür"><svg viewBox="0 0 24 24"><path d="M19 8a8 8 0 1 0 1 7M19 3v6h-6"/></svg></button><button class="tb" type="button" data-transform511="mirror" title="Geometriyi aynala" aria-label="Geometriyi aynala"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 5l6 7-6 7zM21 5l-6 7 6 7z"/></svg></button></span><span class="sep"></span><button class="tb" id="zoomIn" title="Zoom In" aria-label="Zoom In"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="M10.5 7.5v6M7.5 10.5h6m1.5 4.5 5 5"/></svg></button><button class="tb" id="zoomOut" title="Zoom Out" aria-label="Zoom Out"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="M7.5 10.5h6m1.5 4.5 5 5"/></svg></button><button class="tb viewHistoryBtn" id="viewBackBtn" title="Önceki görünüm" aria-label="Önceki görünüm" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 7-5 5 5 5M5 12h9a5 5 0 0 1 5 5"/></svg></button><button class="tb viewHistoryBtn" id="viewForwardBtn" title="Sonraki görünüm" aria-label="Sonraki görünüm" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7 5 5-5 5M19 12h-9a5 5 0 0 0-5 5"/></svg></button><span class="viewToolDrop" id="orientationTool"><button class="tb" id="orientationBtn" type="button" title="Yön · Normal" aria-label="Görünüm yönü" aria-haspopup="true" aria-expanded="false" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 6.5A7.5 7.5 0 1 0 19 14M17.5 3.5v3h-3"/><path d="M8 9h8v6H8z"/></svg></button><span class="viewToolPopup orientationPopup" id="orientationPopup" hidden><b>YÖN · SADECE GÖRÜNÜM</b><span class="orientationStatus" id="viewOrientationStatus">Normal</span><span class="orientationGrid"><button type="button" data-view-orientation-action="left">↶ <span>90° Sol</span></button><button type="button" data-view-orientation-action="right">↷ <span>90° Sağ</span></button><button type="button" data-view-orientation-action="mirrorX" data-view-orientation="mirrorX">↔ <span>Yatay Ayna</span></button><button type="button" data-view-orientation-action="mirrorY" data-view-orientation="mirrorY">↕ <span>Dikey Ayna</span></button><button type="button" data-view-orientation-action="top">T <span>Üst Yüz</span></button><button type="button" data-view-orientation-action="bottom">B <span>Alt Yüz</span></button></span><button class="orientationReset" type="button" data-view-orientation-action="reset" data-view-orientation="reset">Yönü Sıfırla</button><small>Koordinat ve Gerber verisi değişmez.</small></span></span><button class="tb" id="gridBtn" title="Grid" aria-label="Grid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16"/></svg></button><button class="tb tbText" id="webglBtn" title="WebGL GPU Renderer" data-diagnostic>GL</button><button class="tb tbText rendererV2Button" id="rendererV2Btn" title="Renderer V2 / Lazy Legacy uyumluluk" aria-pressed="true" data-diagnostic>V2</button><button class="tb tbText" id="benchBtn" title="Deterministic 25–30s heavy pan/zoom torture test" data-diagnostic>FPS</button><button class="tb overlapModeButton" id="blendBtn" title="Çakışma görünümü (B)" aria-label="Çakışma görünümünü aç veya kapat" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/></svg></button><button class="tb tbText" id="auditToggleBtn" title="Render Audit / D-Code Explorer" data-diagnostic>A</button>
+    <span class="sep"></span><span class="workspaceLayoutTools" aria-label="Çalışma alanı yerleşimi">
+      <button class="tb workspaceLayoutBtn" id="leftPanelToggleBtn" type="button" title="Sol paneli gizle / göster (Ctrl+Shift+L)" aria-label="Sol paneli gizle veya göster" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16M6.5 9.5 4.5 12l2 2.5"/></svg></button>
+      <button class="tb workspaceLayoutBtn" id="canvasFocusBtn" type="button" title="Canvas odak modu (Ctrl+Space)" aria-label="Canvas odak modunu aç veya kapat" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/><path d="M8 8h8v8H8z"/></svg></button>
+      <button class="tb workspaceLayoutBtn" id="rightPanelToggleBtn" type="button" title="Sağ paneli gizle / göster (Ctrl+Shift+R)" aria-label="Sağ paneli gizle veya göster" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M15 4v16M17.5 9.5l2 2.5-2 2.5"/></svg></button>
+    </span>
+    <span class="assemblyToolbar" id="assemblyToolbar" hidden aria-label="Assembly araçları">
+      <span class="sep"></span>
+      <button class="tb assemblyToolBtn" id="assemblyTwoPadBtn" type="button" title="İki pad ile komponent oluştur (2)">2P</button>
+      <button class="tb assemblyToolBtn" id="assemblyBoxBtn" type="button" title="Kutu ile footprint padlerini seç (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM8 8h3v3H8zM13 13h3v3h-3z"/></svg></button>
+      <button class="tb assemblyToolBtn" id="assemblyOriginBtn" type="button" title="Pick & Place origin seç (O)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></svg></button>
+      <button class="tb assemblyToolBtn" id="assemblyRotateBtn" type="button" title="Seçili komponenti 90° döndür (Space)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a7 7 0 1 0 1 7M18 4v4h-4"/></svg></button>
+      <button class="tb assemblyToolBtn" id="assemblyExportBtn" type="button" title="Pick & Place CSV dışa aktar">CSV</button>
+    </span>
+    <span class="sep"></span><select class="field layerSelectField" id="layerSelect"><option>All Visible Layers</option></select><button type="button" class="btn pnpTopBtn" id="pnpCoordinateBtn" title="Pick & Place Koordinat Kalibrasyonu">PnP XY</button>
+    <span class="viewToolDrop" id="userOriginTool"><button class="tb" id="userOriginBtn" type="button" title="User Origin" aria-label="User Origin" aria-haspopup="true" aria-expanded="false" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v6m0 8v6M2 12h6m8 0h6"/></svg></button><span class="viewToolPopup orientationPopup userOriginPopup" id="userOriginPopup" hidden><b>USER ORIGIN</b><span id="userOriginCurrent" class="orientationStatus">Gerber (0,0)</span><button id="userOriginPick" type="button">Referans noktası seç</button><button id="userOriginManual" type="button">Manuel X/Y (mm)</button><button id="userOriginToggle" type="button" aria-pressed="true">Origin işaretini göster / gizle</button><button id="userOriginCopyUser" type="button">User XY kopyala</button><button id="userOriginCopyGerber" type="button">Gerber XY kopyala</button><button id="userOriginReset" type="button">Gerber origin'e dön</button><small>Shift: serbest nokta · Esc: iptal</small></span></span>
+    <button class="tb tbValue unitsValueBtn" id="unitsBtn" title="Display units: mm / inch" aria-label="Display units">mm</button>
+    <span class="measurementTray" id="measurementTray" hidden role="toolbar" aria-label="Akıllı ölçüm araçları">
+    <span class="measurementTrayHead"><b>AKILLI ÖLÇÜM</b><small>SNAP · GERBER KOORDİNATI</small></span>
+    <span class="dimTools" id="dimTools" hidden title="Dimension tools: D ile ölçüm modunu aç.">
+      <span class="dimGroup" aria-label="Doğrusal ölçümler"><button class="dimBtn" data-dim="free" title="Serbest / doğrusal mesafe (F)" aria-label="Serbest mesafe"><svg viewBox="0 0 24 24"><path d="M4 17 17 4M4 12v5h5M12 4h5v5"/></svg><span>Serbest</span><kbd>F</kbd></button>
+      <button class="dimBtn" data-dim="horizontal" title="Yatay ölçü (H)" aria-label="Yatay ölçü"><svg viewBox="0 0 24 24"><path d="M4 6v12M20 6v12M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3"/></svg><span>Yatay</span><kbd>H</kbd></button>
+      <button class="dimBtn" data-dim="vertical" title="Dikey ölçü (V)" aria-label="Dikey ölçü"><svg viewBox="0 0 24 24"><path d="M6 4h12M6 20h12M12 5v14M9 8l3-3 3 3M9 16l3 3 3-3"/></svg><span>Dikey</span><kbd>V</kbd></button></span>
+      <span class="dimGroup" aria-label="Geometrik ölçümler"><button class="dimBtn" data-dim="wl" title="Obje genişlik / yükseklik (W)" aria-label="Genişlik yükseklik"><svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="10" rx="1"/><path d="M4 5h16M4 19h16M4 3v4M20 3v4"/></svg><span>W × H</span><kbd>W</kbd></button>
+      <button class="dimBtn" data-dim="diameter" title="Çap (Shift+D)" aria-label="Çap"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="m7 17 10-10"/></svg><span>Çap</span><kbd>⇧D</kbd></button>
+      <button class="dimBtn" data-dim="radius" title="Yarıçap (R)" aria-label="Yarıçap"><svg viewBox="0 0 24 24"><path d="M5 18a9 9 0 0 1 13-13M6 18 18 6M6 14v4h4"/></svg><span>Yarıçap</span><kbd>R</kbd></button></span>
+      <span class="dimGroup" aria-label="Referans ölçümleri"><button class="dimBtn" data-dim="center" title="Merkezden merkeze (C)" aria-label="Merkezden merkeze"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="12" r="3"/><path d="M9 12h6"/></svg><span>Merkez</span><kbd>C</kbd></button>
+      <button class="dimBtn" data-dim="edge" title="Kenardan kenara (E)" aria-label="Kenardan kenara"><svg viewBox="0 0 24 24"><path d="M4 6v12M20 6v12M6 12h12M9 9l-3 3 3 3M15 9l3 3-3 3"/></svg><span>Kenar</span><kbd>E</kbd></button>
+      <button class="dimBtn" data-dim="angle" title="Açı (A)" aria-label="Açı"><svg viewBox="0 0 24 24"><path d="M5 18 12 5M5 18h14M9 16a5 5 0 0 1 2-4"/></svg><span>Açı</span><kbd>A</kbd></button></span>
+    </span>
+    <span class="smartSnapPanel" aria-live="polite"><span class="snapLegend" aria-hidden="true"><i class="snapCenter"></i><i class="snapCorner"></i><i class="snapEdge"></i></span><b id="smartSnapState">Objenin merkez, köşe veya kenarına yaklaş</b></span>
+    <span class="dimStyleTools" id="dimStyleTools" hidden title="Dimension style. Seçili ölçüler varsa ayar onlara da uygulanır.">
+      <label class="dimColorControl" title="Dimension Color"><span>Color</span><input id="dimColor" type="color" value="#38bdf8" aria-label="Dimension color"></label>
+      <label class="dimStyleControl" title="Dimension Font Size (mm)"><span>Size</span><select id="dimFontSize" aria-label="Dimension font size"><option value="1">1.000</option><option value="1.25">1.250</option><option value="1.5">1.500</option><option value="1.778" selected>1.778</option><option value="2">2.000</option><option value="2.5">2.500</option><option value="3">3.000</option></select></label>
+      <label class="dimStyleControl" title="Dimension Line Width (mm)"><span>Width</span><select id="dimLineWidth" aria-label="Dimension line width"><option value="0.08">0.08</option><option value="0.1">0.10</option><option value="0.13" selected>0.13</option><option value="0.15">0.15</option><option value="0.2">0.20</option><option value="0.25">0.25</option></select></label>
+      <label class="dimStyleControl dimModeControl" title="Dimension label display mode"><span>Label</span><select id="dimLabelMode" aria-label="Dimension label mode"><option value="compact">Compact</option><option value="standard">Standard</option><option value="detailed" selected>Detailed</option></select></label>
+      <button class="dimActionBtn" id="dimDeleteBtn" title="Delete Selected Dimension" aria-label="Delete selected dimension"><svg viewBox="0 0 24 24"><path d="M5 7h14M9 7V4h6v3M8 10v8M12 10v8M16 10v8M7 7l1 14h8l1-14"/></svg></button>
+      <button class="dimActionBtn" id="dimClearBtn" title="Clear All Dimensions" aria-label="Clear all dimensions"><svg viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M7 6l1 15h8l1-15M10 10v7M14 10v7"/><path d="m4 20 16-16"/></svg></button>
+    </span>
+    <button class="measurementTrayClose" id="measurementTrayClose" type="button" title="Ölçümü kapat (D)" aria-label="Ölçüm araçlarını kapat"><span>Kapat</span><kbd>D</kbd></button>
+    </span>
+  </div>
+  <div class="workspace">
+    <section class="measurementReportWorkspace" id="measurementReportWorkspace" hidden aria-label="Measurement Report Workspace">
+      <header class="measurementReportHeader">
+        <div class="measurementReportTitle"><button type="button" id="measurementReportBack" class="reportIconButton" title="Viewer'a dön" aria-label="Viewer'a dön">←</button><div><small>REPORTS / MEASUREMENT</small><b>Measurement Report</b><span id="measurementReportProject" data-i18n-raw>Aktif proje yok</span></div></div>
+        <div class="measurementReportHeaderActions"><button type="button" class="reportHeaderButton" id="measurementReportPrintSelected">Seçileni Yazdır</button><button type="button" class="reportHeaderButton primary" id="measurementReportPrintAll">Tümünü Yazdır / PDF</button></div>
+      </header>
+      <aside class="measurementReportListPane">
+        <div class="reportPaneTitle"><div><small>ÖLÇÜMLER</small><b>Rapor Kalemleri</b></div><span id="measurementReportCount">0</span></div>
+        <div class="reportListHint">Her ölçü, kendi kaynak Gerber görünümüyle ayrı bir rapor sayfasıdır.</div>
+        <div class="measurementReportList" id="measurementReportList"><div class="reportEmpty"><b>Henüz ölçü yok</b><span>Viewer içinde ölçü oluşturup sağ Inspector’dan isim ver.</span></div></div>
+      </aside>
+      <main class="measurementReportPreviewPane">
+        <div class="measurementReportPaper" id="measurementReportPaper">
+          <div class="measurementReportPaperHead"><div><small id="measurementReportId">M01</small><h2 id="measurementReportName">Ölçü seç</h2></div><div class="measurementReportValue"><small>MEASUREMENT</small><b id="measurementReportValue">-</b></div></div>
+          <div class="measurementReportCanvasFrame"><canvas id="measurementReportCanvas" width="1440" height="900"></canvas><div class="measurementReportCanvasEmpty" id="measurementReportCanvasEmpty">Rapor önizlemesi için bir ölçü seç.</div></div>
+          <div class="measurementReportPaperFoot"><span id="measurementReportLayer">Layer: -</span><span id="measurementReportProjectFoot">Project: -</span><span id="measurementReportReference">Reference: -</span></div>
+        </div>
+      </main>
+      <aside class="measurementReportSettingsPane">
+        <div class="reportPaneTitle"><div><small>SEÇİLİ ÖLÇÜ</small><b>Rapor Ayarları</b></div></div>
+        <div class="reportSettingsBody" id="measurementReportSettings">
+          <section class="reportMeasurementIdentity">
+            <span class="reportMeasurementId" id="measurementReportMetaId">-</span>
+            <div><small>ÖLÇÜ</small><strong id="measurementReportNameReadOnly" data-i18n-raw>-</strong></div>
+          </section>
+          <div class="reportMetaRows"><div><span>Kaynak Gerber</span><b id="measurementReportLayersReadOnly" data-i18n-raw>-</b></div><div><span>Ölçüm Tipi</span><b id="measurementReportTypeReadOnly">-</b></div></div>
+          <label class="reportCheck"><input id="measurementReportInclude" type="checkbox" checked><span><b>Rapora Dahil Et</b><small>Tümünü Yazdır / PDF çıktısında bu ölçüyü kullan.</small></span></label>
+          <div class="reportControlGroup"><label>Görünüm</label><div class="reportSegmented reportViewSegmented" role="group" aria-label="Rapor görünümü"><button type="button" data-report-view="auto">Otomatik</button><button type="button" data-report-view="detail">Ölçüye Yakın</button><button type="button" data-report-view="layer">Tüm Katman</button></div><small>Otomatik görünüm kart ölçülerinde tüm katmanı; lokal pad/delik ölçülerinde yalnız ilgili bölgeyi kadraja alır.</small></div>
+          <div class="reportControlGroup" id="measurementReportMarginGroup" hidden><label>Çevre Boşluğu</label><div class="reportSegmented" role="group" aria-label="Ölçü çevre boşluğu"><button type="button" data-report-margin="0.12">Dar</button><button type="button" data-report-margin="0.20">Normal</button><button type="button" data-report-margin="0.32">Geniş</button></div><small>Yalnız “Ölçüye Yakın” görünümünde çizimin etrafındaki teknik boşluğu belirler.</small></div>
+          <div class="reportInfoNote"><b>İsim nereden değişir?</b><span>Ölçü adını Viewer sağındaki Ölçümler Inspector alanından düzenleyebilirsin. Reports yalnız rapor görünümü ve çıktıyı yönetir.</span></div>
+          <div class="reportSettingsActions"><button type="button" class="reportActionButton" id="measurementReportOpenViewer">Viewer'da Göster</button><button type="button" class="reportActionButton primary" id="measurementReportPrintOne">Bu Ölçüyü Yazdır</button></div>
+        </div>
+      </aside>
+    </section>
+    <button class="collapsedPanelRail leftPanelRail" id="leftPanelRail" type="button" aria-label="Sol katman panelini aç"><span>Layers</span><b>›</b></button>
+    <button class="collapsedPanelRail rightPanelRail" id="rightPanelRail" type="button" aria-label="Sağ inspector panelini aç"><b>‹</b><span>Inspector</span></button>
+    <aside class="left">
+      <div class="dockTitle jobInputDock"><span>Job Input</span><span><button class="btn" id="confirmBtn">✓</button> <button class="btn">×</button></span></div>
+      <div class="panel jobInputPanel">
+        <div class="openBox">
+          <b>Project / Gerber / ODB++ Aç</b><br><span class="small">ZIP/RAR, klasör veya çoklu dosya seç.</span><br><br>
+          <button class="primary" id="pickBtn">Dosya / Klasör Seç</button>
+          <input id="fileInput" type="file" multiple hidden>
+          <input id="folderInput" type="file" webkitdirectory directory multiple hidden>
+          <input id="workspaceInput" type="file" accept=".arxcam" hidden>
+          <input id="repairNetlistInput" type="file" accept=".ipc,.d356,.356,.net,.ipc356,.txt" hidden>
+          <input id="repairBomInput" type="file" accept=".csv,.xlsx,.xls,.txt" hidden>
+          <input id="repairPnpInput" type="file" accept=".csv,.txt,.pos,.mnt,.mnb" hidden>
+          <input id="assemblyPnpInput" type="file" accept=".csv,.txt,.pos,.mnt,.mnb" hidden>
+          <input id="repairPhotoInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+      </div>
+      <div class="dockTitle layerTitle">
+        <span class="layerTitleLeft"><span class="layerTitleText">Layers</span><span id="layerCount">0</span></span>
+        <span class="layerButtons">
+          <button class="layerBtn stencilEditModeBtn" id="stencilEditModeBtn" title="Stencil Edit: sol tık seç, sürükle çoklu seç, sağ tık özellikler (S)" aria-label="Stencil edit mode" hidden>✎</button>
+          <button class="layerBtn" id="allLayersBtn" title="All Layers Visible (Ctrl+Zero)">▦</button>
+          <button class="layerBtn" id="toggleLayersBtn" title="Toggle All (Shift+Zero)">◩</button>
+          <button class="layerBtn" id="nextLayerBtn" title="Next Layer (Shift+= / ArrowDown)">↓</button>
+          <button class="layerBtn" id="prevLayerBtn" title="Previous Layer (Shift+Backspace / ArrowUp)">↑</button>
+        </span>
+      </div>
+      <div class="layerPanelControls" id="layerPanelControls">
+        <label class="layerSearch" title="Katman adına veya rolüne göre ara">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>
+          <input id="layerSearchInput" type="search" placeholder="Katman ara" autocomplete="off" oninput="setLayerPanelQuery(this.value)" aria-label="Katman ara">
+          <button id="layerSearchClear" type="button" onclick="clearLayerPanelQuery()" title="Aramayı temizle" aria-label="Aramayı temizle" hidden>×</button>
+        </label>
+        <div class="layerRoleFilters" role="tablist" aria-label="Katman rolü filtresi">
+          <button type="button" data-layer-filter="all" class="active" onclick="setLayerPanelFilter('all')">Tümü</button>
+          <button type="button" data-layer-filter="top" onclick="setLayerPanelFilter('top')">Üst</button>
+          <button type="button" data-layer-filter="bottom" onclick="setLayerPanelFilter('bottom')">Alt</button>
+          <button type="button" data-layer-filter="drill" onclick="setLayerPanelFilter('drill')">Delik</button>
+          <button type="button" data-layer-filter="mechanical" onclick="setLayerPanelFilter('mechanical')">Mekanik</button>
+        </div>
+      </div>
+      <div id="transformSelection511" hidden><button id="transformAll511" type="button">Tümünü seç</button><span id="transformCount511">0 seçili</span><button id="transformClear511" type="button" title="İşlem seçimini kaldır">×</button></div><div class="layerList" id="layers"><div class="panel small">Proje yüklendiğinde katman tablosu burada görünür.</div></div>
+      <div class="panel layerFooterPanel" id="layerFooterPanel">
+        <div class="layerTools layerVisibilityTools" id="standardLayerTools">
+          <button class="btn" type="button" onclick="showAll()" title="Tümünü Aç" aria-label="Tümünü Aç"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 4 8 4-8 4-8-4 8-4Z"/><path d="m4 12 8 4 8-4M4 16l8 4 8-4"/></svg></button>
+          <button class="btn" type="button" onclick="soloKind('top')" title="Sadece Üstü Aç" aria-label="Sadece Üstü Aç"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v11H4zM8 5h8M12 2v7M9 5l3-3 3 3"/></svg></button>
+          <button class="btn" type="button" onclick="soloKind('bottom')" title="Sadece Altı Aç" aria-label="Sadece Altı Aç"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM8 19h8M12 15v7M9 19l3 3 3-3"/></svg></button>
+          <button class="btn" type="button" onclick="hideAllLayers()" title="Tümünü Kapat" aria-label="Tümünü Kapat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 4.3 12 4l8 4-2.6 1.3M5.5 10.7 4 11l8 4 2.5-1.3M4 16l8 4 8-4"/></svg></button>
+        </div>
+        <div class="stencilFooterTools" id="stencilFooterTools" hidden>
+          <button class="btn stencilFooterBtn" id="stencilFooterHighlight" title="Değiştirilen aperture'ları highlight et">✦ <span>Highlight</span></button>
+          <button class="btn stencilFooterBtn" id="stencilFooterReport" title="Stencil validation ve rapor üret">R <span>Generate Report</span></button>
+          <button class="btn stencilFooterBtn" id="stencilFooterPhoto" title="Yalnız çalışma alanının fotoğrafını al">▣ <span>Take Photo</span></button>
+          <button class="btn stencilFooterBtn" id="stencilFooterNote" title="Çalışma alanına mühendislik notu ekle">＋ <span>Add Note</span></button>
+        </div>
+      </div>
+    </aside>
+    <div class="resizeHandle" id="leftResize" title="Layer panel genişliğini ayarla"></div>
+    <main class="canvasWrap">
+      <canvas id="cam"></canvas><canvas id="transformFocusCanvas512" aria-hidden="true" hidden></canvas><canvas id="transformGhost511" aria-hidden="true" hidden></canvas><div id="sourceOverlayLegend52" hidden><div class="alignStatus521" id="alignStatus521" hidden></div><div><i class="overlayA52"></i><span id="overlayNameA52">A</span><button type="button" onclick="alignOverlaySource52('A')" title="A kaynağını taşı">Taşı A</button></div><div><i class="overlayB52"></i><span id="overlayNameB52">B</span><button type="button" onclick="alignOverlaySource52('B')" title="B kaynağını taşı">Taşı B</button></div><div><i class="overlayBoth52"></i><span>Ortak</span><button type="button" onclick="stopManualOverlay()">Kapat</button></div></div>
+<div id="transformBar511" hidden><div class="transformTop511"><strong id="transformTitle511">Taşı</strong><span id="transformScope511"></span><select id="transformMoveMode511" aria-label="Taşıma yöntemi"><option value="point">Noktadan noktaya</option><option value="xy">X/Y (mm)</option></select><span id="transformOptions511" hidden><select id="transformPivot511" aria-label="Dönüşüm merkezi"><option value="center">Ortak merkez</option><option value="gerber">Gerber Origin</option><option value="user">User Origin</option><option value="point">Nokta seç</option></select></span><span id="transformXY511" hidden><label>ΔX <input id="transformDx511" inputmode="decimal" value="0"></label><label>ΔY <input id="transformDy511" inputmode="decimal" value="0"></label></span><span id="transformLive513" hidden><button id="transformCCW515" type="button" title="90° sola (Space)">↺</button><select id="transformAngle513" aria-label="Yerleştirme açısı" title="R: 90° sağa; Space: 90° sola"><option value="0">0°</option><option value="90">90° ↻</option><option value="180">180°</option><option value="270">270° ↻</option></select><button id="transformCW515" type="button" title="90° sağa (R)">↻</button><button id="transformMirrorX513" type="button" aria-pressed="false" title="Sol-sağ aynala (X)">X ↔</button><button id="transformMirrorY513" type="button" aria-pressed="false" title="Üst-alt aynala (Y)">Y ↕</button><button id="transformReset515" type="button" title="Dönüşüm yönlerini sıfırla">⟲</button></span><button id="transformApply511" type="button">Uygula</button><button id="transformFocus512" type="button" aria-pressed="true" title="Seçili katmanları vurgula / normal görünüm">Highlight</button><button id="transformCancel511" type="button" title="Esc">İptal</button></div><small id="transformHint511"></small></div>
+      <div id="transformQuick513" hidden><small id="transformQuickCaption513"></small><button id="transformQuickMove513" type="button">Buradan taşı</button><button id="transformQuickRotate513" type="button">Bu nokta etrafında döndür</button></div><div id="userOriginMarker" class="userOriginMarker" hidden aria-hidden="true"><i></i><span>0,0</span></div><div id="userOriginPreview" class="userOriginPreview" hidden aria-hidden="true"><i></i></div>
+      <div id="originCursorReticle" class="originCursorReticle" aria-hidden="true"></div>
+      <div class="pnpOriginMarker" id="pnpOriginMarker" hidden><i></i><span>PNP 0,0</span></div>
+      <div class="pnpPickMarker pnpPadOne" id="pnpPadOneMarker" hidden aria-hidden="true"><span>1. PAD</span></div>
+      <div class="pnpPickMarker pnpPadTwo" id="pnpPadTwoMarker" hidden aria-hidden="true"><span>2. PAD</span></div>
+      <div class="pnpPadLink" id="pnpPadLink" hidden aria-hidden="true"></div>
+      <div class="pnpPickMarker pnpCenter" id="pnpCenterMarker" hidden aria-hidden="true"><span>KOMPONENT MERKEZİ · GEÇİCİ</span></div>
+      <!-- V1.0.0-alpha.5.2.6: stay in PnP measuring mode after calibrating; no reopen of right panel. -->
+      <div class="pnpMeasureToolbar" id="pnpMeasureToolbar" hidden role="toolbar" aria-label="Kalibre edilmiş PnP ölçüm">
+        <strong>PNP · ÖLÇÜM</strong>
+        <button type="button" id="pnpMode_midpoint" title="İki padin orta noktası" aria-pressed="true">2 PAD</button>
+        <button type="button" id="pnpMode_pad" title="Tek pad veya delik merkezi" aria-pressed="false">PAD / DELİK</button>
+        <button type="button" id="pnpMode_free" title="Serbest merkez" aria-pressed="false">SERBEST</button>
+        <button type="button" id="pnpMode_group" title="Komponentin pad grubunu dikdörtgenle seç — tahmini geometrik merkez" aria-pressed="false">PAD GRUBU</button>
+        <button type="button" id="pnpVirtualBottom" title="Alt yüzeyi sanal aynala. Koordinat ve Gerber geometrisini değiştirmez." aria-pressed="false">Alt Yüz (Sanal)</button>
+        <button type="button" id="pnpCopyXY" title="En son seçilen merkez X/Y kopyala">Kopyala</button>
+        <select id="pnpMeasureSide" title="Gerber katmanından gerçek komponent yüzeyi otomatik belirlenir; belirsizse Üst / Alt seç" aria-label="Gerçek komponent yüzeyi"><option value="auto" selected>Yüz: Otomatik</option><option value="TOP">ÜST / TOP</option><option value="BOTTOM">ALT / BOTTOM</option></select>
+        <input id="pnpMeasureRef" type="text" maxlength="32" placeholder="C17 / R12" title="Ölçüm kaydı için isteğe bağlı RefDes" autocomplete="off" aria-label="Komponent referansı" />
+        <button type="button" id="pnpSaveXY" title="Ölçümü bu referansla listeye ekle">Ekle</button>
+        <button type="button" id="pnpSaveNext" title="Ölçümü kaydet; yalnız başarılıysa P&P listesindeki sıradaki bekleyen komponente git">Kaydet + Sonraki</button>
+        <select id="pnpExportFormat" title="Excel TR: noktalı virgül ve ondalık virgül. Standart CSV: virgül ve ondalık nokta." aria-label="CSV dışa aktarım biçimi"><option value="excel" selected>Excel TR</option><option value="standard">CSV Standart</option></select>
+        <label class="pnpToolbarCheck" title="CSV'ye seçim yöntemi, gövde ölçüleri ve yön sütunlarını da ekle"><input id="pnpExportDetails" type="checkbox"> Detay</label>
+        <button type="button" id="pnpExportXY" title="Kaydedilmiş RefDes / X / Y / TOP-BOTTOM sütunlarını CSV olarak indir">CSV <span id="pnpSavedCount">0</span></button>
+        <input id="pnpImportFile" type="file" accept=".csv,.txt,.pos,.mnt,.mnb,.tsv,.xlsx" hidden aria-label="Pick and Place dosyası seç" />
+        <button type="button" id="pnpImportLoad" title="Origin belirlendikten sonra CSV / TXT / POS / MNT / XLSX P&P dosyası yükle; mevcut manuel ölçümleri silmez">P&amp;P Yükle</button>
+        <button type="button" id="pnpImportShow" title="P&P'den gelen bekleyen komponentleri Yerleşim panelinde göster">P&amp;P Listesi <span id="pnpImportCount">0</span></button>
+        <button type="button" id="pnpProjectSave" title="Gerber, PnP origin ve kayıtlı komponentleri birlikte .arxcam projesine kaydet">Projeyi Kaydet</button>
+        <button type="button" id="pnpProjectOpen" title="Önceden kaydedilmiş .arxcam projesini aç ve PnP çalışmalarını sürdür">Proje Aç</button>
+        <button type="button" id="pnpPlacementToggle" title="Kaydedilmiş komponentleri kartta işaretle, gövde ölçülerini gir, listeyi düzenle" aria-expanded="false">Yerleşim <span id="pnpPlacementCount">0</span></button>
+        <button type="button" id="pnpJumpOrigin" title="Mevcut PnP 0,0 noktasına git — kalibrasyon ve kayıtlı malzemeler korunur">Origin'e Git</button>
+        <button type="button" id="pnpRecalibrate" title="Başka bir komponent referansıyla origin'i yeniden belirle (kayıtlar için onay gerekir)">Yeni Origin</button>
+        <button type="button" id="pnpMeasureClose" title="Ölçüm modundan çık; kalibrasyonu koru">×</button>
+      </div>
+      <div class="pnpSelectionBubble" id="pnpSelectionBubble" hidden><span id="pnpBubbleText"></span></div>
+      <div class="pnpGroupSelect" id="pnpGroupSelect" hidden aria-hidden="true"></div>
+      <div id="pnpImportTargetMarker" class="pnpImportTargetMarker" hidden aria-hidden="true"><i></i><span id="pnpImportTargetLabel">P&amp;P HEDEF</span></div>
+      <div id="pnpPlacementLayer" class="pnpPlacementLayer" hidden aria-hidden="true"></div>
+      <section id="pnpPlacementPanel" class="pnpPlacementPanel" hidden aria-label="Ölçülmüş komponent yerleşim kontrolü">
+        <div class="pnpPlacementHeader"><strong>Montaj · Kayıtlı Komponentler</strong><button type="button" id="pnpPlacementClose" title="Listeyi kapat">×</button></div>
+        <label class="pnpPlacementOption"><input type="checkbox" id="pnpShowPlacements" checked> Kayıtlı merkezleri Gerber üzerinde göster</label>
+        <p>Gerçek katmandan Üst / Alt bilgisi alınır. İstersen manuel PnP doğrulaması işaretle, gerçek yüzeyi düzelt ve genişlik, yükseklik (mm), yön (°) girerek <b>2D gövde taslağı</b> gör. Bu görsel gerçek komponentin 3D modeli veya çarpışma kontrolü değildir.</p>
+        <section class="pnpImportSection" id="pnpImportSection" aria-label="P&P içe aktarılan komponentler">
+          <div class="pnpImportHeading"><strong>P&amp;P Dosyasından Konuma Git / Öğret</strong><button type="button" id="pnpImportClear" title="Yalnız içe aktarılan P&P dosya listesini kaldır; ölçülmüş kayıtları koru">Dosyayı Kaldır</button></div>
+          <p id="pnpImportFileLabel">Henüz P&amp;P dosyası yüklenmedi. Önce origin belirle, sonra P&amp;P Yükle.</p>
+          <label class="pnpImportAxis"><input type="checkbox" id="pnpAxisVerified"> <span>İkinci bilinen komponent/fiducial ile <b>eksen yönünü doğruladım</b></span></label>
+          <p class="pnpImportWarn">Tek referans X/Y kaymasını belirler; dönüş ve eksen yönü için ikinci bilinen noktayla doğrulama gereklidir. İçe aktarılanlar <b>ölçülmüş veya doğrulanmış sayılmaz.</b></p>
+          <input type="search" id="pnpImportSearch" placeholder="Referans ara (R9, U1...)" aria-label="P&P referans ara" />
+          <div class="pnpImportQueueControls"><label for="pnpImportFilter">Liste:</label><select id="pnpImportFilter" title="P&P listesini duruma göre filtrele"><option value="all">Tümü</option><option value="pending">Bekleyen</option><option value="measured">Ölçülen</option><option value="verified">PnP ✓ Doğrulanan</option></select><button type="button" id="pnpNextPending" title="Kaydetmeden sonraki henüz ölçülmemiş P&P referansına git">Sonraki Bekleyen →</button></div>
+          <div class="pnpImportSummary" id="pnpImportSummary" aria-live="polite"></div>
+          <progress id="pnpImportProgress" value="0" max="1" aria-label="Ölçülmüş P&P komponent oranı"></progress>
+          <div class="pnpImportRows" id="pnpImportRows"></div>
+        </section>
+        <div class="pnpImportDivider">GERBER ÜZERİNDE ÖLÇÜLEN / KAYDEDİLEN KOMPONENTLER</div>
+        <div id="pnpPlacementRows" class="pnpPlacementRows"></div>
+        <p>Çalışmaya yarın devam etmek için PnP çubuğundaki <b>Projeyi Kaydet</b> düğmesini kullan. <b>.arxcam</b> dosyası origin, pad merkezleri ve kayıtlı malzemeleri birlikte saklar. Üretim dosyası ve ikinci bilinen komponent ile doğrula.</p>
+      </section>
+      <section class="pnpPanel" id="pnpPanel" hidden aria-label="Pick and Place koordinat kalibrasyonu">
+        <div class="pnpTitle"><b>Pick &amp; Place · XY Kalibrasyon</b><button type="button" id="pnpClose" title="Kapat">×</button></div>
+        <p class="pnpLead" id="pnpLead" aria-live="polite">Bilinen komponentin merkezini seç ve PnP tablosundaki X/Y değerlerini gir.</p>
+        <div class="pnpSteps" aria-label="Referans pad seçim adımları"><span id="pnpStepOne">1. pad</span><span id="pnpStepTwo">2. pad</span><span id="pnpStepCenter">Geçici merkez</span></div>
+        <div class="pnpRef" id="pnpReference">Referans: seçilmedi</div>
+        <label class="pnpModeLabel">Komponent merkezi seçimi<select id="pnpPointMode"><option value="midpoint" selected>İki padin orta noktası (R/C)</option><option value="pad">Tek pad/delik merkezi (fiducial)</option><option value="free">Serbest tık (komponent merkezi)</option><option value="group">Dikdörtgenle pad grubu (tahmini merkez)</option></select></label>
+        <button type="button" class="pnpAction" id="pnpPickReference">1 · Pad / delik / merkez seç</button>
+        <button type="button" class="pnpAction pnpContinue" id="pnpCoordContinue" hidden>Seçili merkezle X/Y girişine devam et →</button>
+        <p class="pnpHint">Pad veya delik merkezlerini seç. Seçim tamamlanınca sağdaki rehber kapanır; Pick &amp; Place dosyasındaki X/Y değerleri için ortada küçük bir pencere açılır.</p>
+        <div class="pnpReadout" id="pnpReadout">Kalibrasyon yapılmadı</div>
+        <div class="pnpFoot"><button type="button" id="pnpReadToggle">3 · Diğer komponentleri ölç</button><button type="button" id="pnpReset">Sıfırla</button></div>
+        <p class="pnpHint">Kalibrasyondan sonra alt çubukta Gerber X/Y yanında PnP X/Y sürekli gösterilir. Gerber objeleri taşınmaz. Bir komponentin PnP merkezi ile yalnızca o komponentin gerçek merkezini eşleştir (tek pad merkezi farklı olabilir). Tek referans otomatik açı tayin etmez.</p>
+      </section>
+      <section id="pnpCoordDialog" class="pnpCoordOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="pnpCoordHeading">
+        <form id="pnpCoordForm" class="pnpCoordCard">
+          <div class="pnpCoordHeader"><div><small>PNP · REFERANS MERKEZİ SEÇİLDİ</small><h3 id="pnpCoordHeading">Pick &amp; Place koordinatlarını gir</h3></div><button id="pnpCoordClose" type="button" title="Seçime dön" aria-label="Seçime dön">×</button></div>
+          <p id="pnpCoordReference" class="pnpCoordReference"></p>
+          <div class="pnpCoordInputs">
+            <label for="pnpKnownX">PnP X (mm)<input type="number" id="pnpKnownX" step="any" inputmode="decimal" placeholder="Örn. 25.000" autocomplete="off" required></label>
+            <label for="pnpKnownY">PnP Y (mm)<input type="number" id="pnpKnownY" step="any" inputmode="decimal" placeholder="Örn. 40.000" autocomplete="off" required></label>
+          </div>
+          <details class="pnpCoordAdvanced"><summary>Eksen ve yön ayarları <span>(isteğe bağlı)</span></summary>
+            <div class="pnpFields"><label>Yön açısı<select id="pnpAngle"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label><label>Y ekseni<select id="pnpYSign"><option value="1">Normal</option><option value="-1">Ters</option></select></label></div>
+            <label class="pnpInvert"><input type="checkbox" id="pnpXInvert"> X eksenini ters çevir (Mirror X)</label>
+            <p>Tek merkezle kartın açısı otomatik belirlenemez. İkinci bilinen komponentle yönü doğrula.</p>
+          </details>
+          <p class="pnpCoordError" id="pnpCoordError" hidden role="alert"></p>
+          <div class="pnpCoordActions"><button id="pnpCoordBack" type="button">Seçime dön</button><button id="pnpApply" class="pnpAction primary" type="submit">Origin'i Hesapla ve Kalibre Et</button></div>
+          <p class="pnpCoordNote">Referans komponentin <b>Pick &amp; Place dosyasındaki</b> merkez koordinatlarını gir. Gerber objeleri taşınmaz.</p>
+        </form>
+      </section>
+      <div id="sourceMoveGuide" class="sourceMoveGuide" role="status" aria-live="polite" hidden><strong></strong><span></span></div>
+      <div class="overlay" id="overlay"><div class="loadBox"><div class="spinner"></div><h2 id="loadTitle">Proje yükleniyor...</h2><div class="small" id="loadText">Backend parser çalışıyor.</div></div></div>
+    </main>
+    <div class="resizeHandle rightResizeHandle" id="rightResize" title="Sağ fark paneli genişliğini ayarla"></div>
+    <aside class="right" id="rightPanel">
+      <div id="normalRightPanel">
+        <section class="viewerInspectorCard" aria-label="Aktif katman">
+          <div class="viewerInspectorIdentity"><i id="activeColorDot"></i><div><small>AKTİF KATMAN</small><b id="activeName" data-i18n-raw>-</b><span id="activeKind">-</span></div><button id="inspectorVisibilityBtn" type="button" onclick="toggleInspectorLayerVisibility()" title="Aktif katmanın görünürlüğünü değiştir" aria-label="Aktif katmanın görünürlüğünü değiştir">●</button></div>
+          <div class="viewerInspectorMetrics"><div><small>OBJE</small><b id="activeObjects">-</b></div><div><small>OPACITY</small><b id="activeOpacity">-</b></div><div><small>DURUM</small><b id="activeVisibility">-</b></div></div>
+          <div class="viewerInspectorActions"><button type="button" onclick="setOnlyActive(true,active)">Solo</button><button type="button" onclick="zoomToLayer(active)">Katmana Sığdır</button><button type="button" onclick="allLayersVisible()">Tümünü Aç</button></div>
+        </section>
+        <div class="inspect viewerContextInspector" id="toolInspectorPanel"><h3><span id="viewerContextTitle">Inspector</span><span class="contextCount" id="viewerContextCount"></span></h3><div id="toolInfo" class="small">Katman seç.</div></div>
+        <div class="inspect compactProjectSummary"><h3>Proje Özeti</h3><div class="kv"><span>Proje</span><span id="projectId">Yok</span></div><div class="kv"><span>Katman</span><span id="sumLayers">-</span></div><div class="kv"><span>Obje</span><span id="sumObjects">-</span></div><div class="kv"><span>Kart / Panel</span><span id="sumSize">-</span></div></div>
+        <div class="inspect stencilChangesInspector" id="stencilChangesInspector" hidden><h3><span>Stencil Changes</span><span class="stencilChangesCount" id="stencilChangesCount">0</span></h3><div class="stencilChangesSummary" id="stencilChangesSummary">Henüz stencil değişikliği yok.</div><div class="stencilChangesList" id="stencilChangesList"></div></div>
+        <details class="inspect projectPackageDetails" id="projectPackagePanel"><summary>Project Package <span>.arxcam</span></summary><div class="projectPackageBody"><div id="workspaceNotice" class="workspaceNotice">Project .arxcam veya Gerber/ZIP/RAR aç.</div><div class="kv"><span>ARXCAM</span><span id="workspaceName">-</span></div><div class="kv"><span>Saved Project</span><span id="workspaceProject">-</span></div><div class="kv"><span>Match</span><span id="workspaceMatch">-</span></div><div class="kv"><span>Save Mode</span><span id="workspaceSaveMode">-</span></div></div></details>
+      </div>
+      <div id="compareRightPanel" class="compareRightPanel" hidden></div>
+      <div id="repairRightPanel" class="repairRightPanel" hidden></div>
+      <div id="assemblyRightPanel" class="assemblyRightPanel" hidden></div>
+    </aside>
+  </div>
+  <div class="status" role="status" aria-label="Çalışma alanı durum çubuğu">
+    <span class="statusBox statusUnit"><label id="unitStatus">Birim</label><b id="sunitValue">mm</b></span>
+    <span class="statusBox statusTool"><label>Araç</label><b id="stool">Pan</b></span>
+    <span class="statusBox statusLayer"><label>Aktif Layer</label><b id="slayer" data-i18n-raw>-</b></span>
+    <span class="statusBox statusDim"><label>Ölçüm</label><b id="sdim">Free</b></span>
+    <span class="statusBox"><label id="gerberXLabel">Gerber X</label><label id="userOriginXLabel" hidden>User X</label><b id="sx">0.000</b></span>
+    <span class="statusBox"><label id="gerberYLabel">Gerber Y</label><label id="userOriginYLabel" hidden>User Y</label><b id="sy">0.000</b></span>
+    <span class="statusBox userOriginAbsoluteBox" id="userOriginAbsoluteBox"><label>Gerber</label><b id="userOriginAbsolute" hidden></b></span>
+    <span class="statusBox statusPnp" id="pnpStatusGroup" hidden title="Kalibre edilmiş Pick & Place koordinatı (mm)"><label id="pnpStatusKind">PnP XY</label><b id="pnpStatusXY">X —  Y —</b></span>
+    <span class="statusBox statusMeasure"><label>Mesafe</label><b id="sdist">0.000</b></span>
+    <span class="statusBox statusMeasure"><label>DX</label><b id="sdx">0.000</b></span>
+    <span class="statusBox statusMeasure"><label>DY</label><b id="sdy">0.000</b></span>
+    <span class="statusBox statusMeasure"><label>Açı</label><b id="sang">0.000°</b></span>
+    <span class="statusBox"><label>Zoom</label><b id="sz">100%</b></span>
+    <span class="statusBox statusFps" data-diagnostic><label>FPS</label><b id="sfps">—</b></span>
+    <span class="statusMetric">Görünür <b id="sv">0</b></span>
+    <span class="statusMetric">Obje <b id="so">0</b></span>
+    <span class="statusMetric statusSelected">Seçili <b id="sselected">0</b></span>
+    <span class="statusMetric statusDraw" data-diagnostic>Çizim <b id="sdraw">0</b></span>
+    <span class="statusLayoutBadge" id="slayout">Paneller açık</span>
+    <span class="rendererV2Status" id="rendererV2Status" data-diagnostic>V2 bekliyor</span>
+    <button type="button" id="gpuLabBtn523" aria-expanded="false" title="Motor teşhisi">GPU</button>
+    <span id="msg">Ready</span>
+  </div>
+</div>
+<div class="ctxMenu" id="layerContext"></div>
+<div class="modalBackdrop" id="compareModal">
+  <div class="compareModal">
+    <button class="modalCloseX" id="compareClose" title="Close">×</button>
+    <h2 id="compareModalTitle">Gerber Karşılaştırma Kurulumu</h2>
+    <div class="compareIntro" id="compareIntro">
+      <b>V9.8.17 Gerber karşılaştırma sihirbazı</b><br>
+      Tekli Kart → Üretici Paneli → Yön Ayarı → Referans Noktaları → Üst Üste görünüm.
+    </div>
+    <div id="compareContent" class="compareContent">Proje açılmadı.</div>
+  </div>
+</div>
+
+<div class="modalBackdrop" id="repairSetupModal">
+  <div class="repairSetupModal">
+    <button class="modalCloseX" id="repairSetupClose" title="Close">×</button>
+    <div class="repairSetupHead">
+      <div><span>REPAIR ASSIST · V1</span><h2>Gerber + Netlist Hazırlığı</h2><p>Elektriksel net yalnızca güvenilir netlist verisinden oluşturulur; Gerber geometrisinden net uydurulmaz.</p></div>
+      <div class="repairStepPill" id="repairSetupStep">1 / 2</div>
+    </div>
+    <div class="repairSetupGrid">
+      <section class="repairSourceCard ready" id="repairGerberCard">
+        <div class="repairCardIcon">PCB</div><div><b>1. PCB Gerber / ZIP / RAR</b><span>Zorunlu · Önce seçilen Gerber proje</span><strong id="repairGerberStatus">Gerber bekleniyor</strong></div>
+      </section>
+      <section class="repairSourceCard required" id="repairNetlistCard">
+        <div class="repairCardIcon net">NET</div><div><b>2. IPC-D-356 Netlist</b><span>Zorunlu · .ipc, .d356, .356, .net</span><strong id="repairNetlistStatus">Netlist yüklenmedi</strong></div><button class="btn" id="repairPickNetlist" type="button">Netlist Seç</button>
+      </section>
+    </div>
+    <div class="repairOptionalTitle"><b>İsteğe bağlı yardımcı dosyalar</b><span>İlk net highlight için zorunlu değildir; sonraki komponent ve AR fazlarında kullanılır.</span></div>
+    <div class="repairOptionalGrid">
+      <button type="button" id="repairPickBom"><b>BOM</b><span>CSV / XLSX</span><em id="repairBomStatus">Seçilmedi</em></button>
+      <button type="button" id="repairPickPnp"><b>Pick & Place</b><span>CSV / POS</span><em id="repairPnpStatus">Seçilmedi</em></button>
+      <button type="button" id="repairPickPhoto"><b>Kart Fotoğrafı</b><span>PNG / JPG</span><em id="repairPhotoStatus">Seçilmedi</em></button>
+    </div>
+    <div class="repairValidation" id="repairValidation">
+      <b>Başlangıç koşulu</b><span>Gerber yüklendikten sonra aynı kart revizyonuna ait IPC-D-356 netlist seç.</span>
+    </div>
+    <div class="repairSetupActions">
+      <button class="btn" id="repairSetupCancel" type="button">Viewer'a Dön</button>
+      <button class="primary" id="repairSetupStart" type="button" disabled>Repair Workspace'i Aç</button>
+    </div>
+  </div>
+</div>
+
+<div class="modalBackdrop" id="phoneModal">
+  <div class="phoneModal">
+    <h2>Phone QR Preview</h2>
+    <div class="phoneGrid">
+      <div>
+        <div class="compareIntro">
+          <b>Telefon ile aynı projeyi aç</b><br>
+          PC'de yüklenen Gerber session telefonda hafif mobil X-Ray preview olarak açılır. Telefon ve PC aynı Wi-Fi ağında olmalı. QR okumazsa kısa linki kopyalayıp WhatsApp ile gönderebilirsin.
+        </div>
+        <div class="kv"><span>Project</span><span id="phoneProject">-</span></div>
+        <div class="kv"><span>Short URL</span><span id="phoneUrl">-</span></div>
+        <div class="kv"><span>Not</span><span>Kamera/AR için sonraki adımda HTTPS gerekir.</span></div>
+      </div>
+      <div class="qrBox">
+        <div id="phoneQr" aria-label="Phone preview QR"></div>
+      </div>
+    </div>
+    <div class="compareActions">
+      <button class="btn" id="phoneCopy">Copy Link</button>
+      <button class="btn" id="phoneShare">Share</button>
+      <button class="btn" id="phoneClose">Close</button>
+    </div>
+  </div>
+</div>
+<div class="modalBackdrop" id="printModal">
+  <div class="printModal">
+    <h2>Print</h2>
+    <div class="printGrid">
+      <div>
+        <fieldset class="printGroup">
+          <legend>Content</legend>
+          <label><input type="radio" name="printContent" value="screen" checked> Screen</label>
+          <label><input type="radio" name="printContent" value="all"> All board layers (one per page)</label>
+          <label><input type="radio" name="printContent" value="current"> Current board layer</label>
+          <label><input type="radio" name="printContent" value="visible"> Visible layers (combined)</label>
+        </fieldset>
+        <fieldset class="printGroup">
+          <legend>Colors</legend>
+          <label><input type="radio" name="printColors" value="bw" checked> Black on white</label>
+          <label><input type="radio" name="printColors" value="wb"> White on black</label>
+          <label><input type="radio" name="printColors" value="screen-white"> Screen colors on white</label>
+          <label><input type="radio" name="printColors" value="screen-black"> Screen colors on black</label>
+        </fieldset>
+        <fieldset class="printGroup">
+          <legend>Scale</legend>
+          <label><input type="radio" name="printScale" value="fit"> To fit page</label>
+          <label class="printScaleRow"><input type="radio" name="printScale" value="factor" checked> By factor: <input id="printFactor" value="1"></label>
+        </fieldset>
+        <div class="printChecks">
+          <label><input type="checkbox" id="printHeader" checked> Add page header</label>
+          <label><input type="checkbox" id="printLayerInfo"> Add layer info line</label>
+          <label><input type="checkbox" id="printFullPath"> Full path</label>
+          <label><input type="checkbox" id="printFrame"> Print Frame also</label>
+        </div>
+      </div>
+      <div class="printActions">
+        <button id="printOk">OK</button>
+        <button id="printCancel">Cancel</button>
+        <button id="printSetup">Setup...</button>
+        <button id="printFont" style="margin-top:96px">Font...</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modalBackdrop" id="pcb3dModal">
+  <div class="pcb3dModal">
+    <div class="pcb3dHead">
+      <h2 id="pcb3dTitle">3D PCB Preview</h2>
+      <div class="pcb3dControls">
+        <div class="pcb3dQuick">
+          <label>Projection <select id="pcb3dProjection"><option value="perspective">Perspective</option><option value="orthographic">Orthographic</option></select></label>
+          <div class="pcb3dSourceControls pcbOnly3d" id="pcb3dSourceControls">
+            <label>Görüntü <select id="pcb3dSourceView" aria-label="3D kaynak görünümü"></select></label>
+            <label id="pcb3dSourceGapWrap" class="pcb3dSourceGap">Kart aralığı <input id="pcb3dSourceGap" type="range" min="1" max="40" step="0.5" value="8"><b id="pcb3dSourceGapLabel">8.0 mm</b></label>
+          </div>
+          <label class="pcbOnly3d">Bodies <input id="pcb3dBodies" type="checkbox" checked></label>
+          <label class="pcbOnly3d">Holes <input id="pcb3dHoles" type="checkbox" checked></label>
+          <label class="pcbOnly3d">Scores <input id="pcb3dScores" type="checkbox" checked></label>
+        </div>
+        <details class="pcb3dAdvanced">
+          <summary>3D Settings</summary>
+          <div class="pcb3dAdvancedGrid">
+            <label class="stencilOnly3d">Metal Plate <input id="stencil3dMetal" type="checkbox" checked></label>
+            <label class="stencilOnly3d">Cutouts <input id="stencil3dCutouts" type="checkbox" checked></label>
+            <label class="stencilOnly3d">Contrast Backing <input id="stencil3dBacking" type="checkbox" checked></label>
+            <label class="stencilOnly3d">Visual Thickness <input id="stencil3dThickness" type="range" min="0.4" max="6" step="0.1" value="2.2"></label>
+            <label class="pcbOnly3d">Pad Holes <input id="pcb3dPadHoles" type="checkbox"></label>
+            <label class="pcbOnly3d">Grid <input id="pcb3dGrid" type="checkbox"></label>
+            <label class="pcbOnly3d">FR4 <input id="pcb3dThickness" type="number" min="0.2" max="6" step="0.1" value="1.6"> mm</label>
+            <label class="pcbOnly3d">Cu <input id="pcb3dCopper" type="number" min="1" max="210" step="1" value="35"> um</label>
+            <label class="pcbOnly3d">Score <input id="pcb3dScoreDepth" type="number" min="0" max="1" step="0.05" value="0.2"> mm</label>
+            <label class="pcbOnly3d">Thick Scale <input id="pcb3dThicknessScale" type="range" min="0.2" max="4" step="0.1" value="1"></label>
+            <label class="pcbOnly3d">Hole Size <input id="pcb3dHoleScale" type="range" min="0.25" max="0.9" step="0.05" value="0.55"></label>
+            <label class="pcbOnly3d">Colors <select id="pcb3dColors"><option value="realistic">Realistic</option><option value="by-layer">By Layer</option></select></label>
+            <label class="pcbOnly3d">Core <input id="pcb3dCoreAlpha" type="range" min="0.15" max="1" step="0.05" value="1"></label>
+            <label class="pcbOnly3d">Surface <input id="pcb3dSurfaceAlpha" type="range" min="0.15" max="1" step="0.05" value="1"></label>
+            <button class="btn pcbOnly3d" id="pcb3dImportStep">Import STEP/GLB</button>
+          </div>
+        </details>
+        <div class="pcb3dActions">
+          <button class="btn pcbOnly3d" id="pcb3dAr">AR</button>
+          <button class="btn" id="pcb3dGlb">GLB</button>
+          <button class="btn" id="pcb3dReset">Reset</button>
+          <button class="btn" id="pcb3dRefresh">Refresh</button>
+          <button class="btn" id="pcb3dClose">Close</button>
+        </div>
+      </div>
+    </div>
+    <canvas id="pcb3dCanvas"></canvas>
+    <div class="pcb3dNav" aria-label="3D view controls">
+      <div class="navRow"><button data-view="top">TOP</button><button data-orbit="up">▲</button><button data-view="front">FRONT</button></div>
+      <div class="navRow"><button data-orbit="left">◀</button><button data-view="home">HOME</button><button data-orbit="right">▶</button></div>
+      <div class="navRow"><button data-view="left">LEFT</button><button data-orbit="down">▼</button><button data-view="right">RIGHT</button></div>
+      <div class="navRow"><button data-view="bottom">BOTTOM</button><button data-view="back">BACK</button></div>
+    </div>
+    <div class="pcb3dOrbitHud" id="pcb3dOrbitHud">
+      <div class="pcb3dOrbitMeta"><span>Y Rotation</span><b id="pcb3dYawLabel">0°</b></div>
+      <input id="pcb3dYawSlider" type="range" min="0" max="360" step="1" value="41" aria-label="Rotate 3D PCB view around Y axis">
+    </div>
+    <div class="pcb3dStatus" id="pcb3dStatus">3D hazir.</div>
+  </div>
+</div>
+<div class="modalBackdrop" id="pcbArModal">
+  <div class="arModal">
+    <div class="arHead">
+      <h2>AR PCB Preview</h2>
+      <div class="arActions">
+        <button class="btn" id="pcbArInteractive" type="button">Interactive AR</button>
+        <a class="btn" id="pcbArDownload" href="#" download="deka-pcb.glb">Download GLB</a>
+        <button class="btn" id="pcbArClose">Close</button>
+      </div>
+    </div>
+    <div class="arModeBar">
+      <div class="arMainControls">
+        <div class="segmented" aria-label="AR mode">
+          <button class="btn" id="pcbArPreviewMode" type="button">Preview AR</button>
+          <button class="btn on" id="pcbArFitMode" type="button">Fit AR</button>
+        </div>
+        <label class="sourceControl">Source <select id="pcbArSource"><option value="pcb">Mevcut PCB</option><option value="import">Import GLB / STEP Converted</option></select></label>
+      </div>
+      <details class="arAdvanced">
+        <summary>Advanced placement</summary>
+        <div class="advancedGrid">
+          <label>Face <select id="pcbArFace"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+          <label>Rotate <select id="pcbArRotate"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+          <label>Calib <input id="pcbArScaleCalib" type="number" min="0.2" max="5" step="0.01" value="1.00">x</label>
+          <label>Box <input id="pcbArBoxW" type="number" min="0" step="0.1" placeholder="W"> x <input id="pcbArBoxH" type="number" min="0" step="0.1" placeholder="H"> mm</label>
+          <label>Anchor <select id="pcbArAnchor"><option value="center">Center</option><option value="left-bottom">Left Bottom</option><option value="left-top">Left Top</option><option value="right-bottom">Right Bottom</option><option value="right-top">Right Top</option></select></label>
+        </div>
+      </details>
+    </div>
+    <model-viewer id="pcbArViewer" ar ar-modes="webxr scene-viewer quick-look" ar-scale="auto" ar-placement="floor" camera-controls touch-action="none" interaction-prompt="auto" interaction-prompt-style="wiggle" shadow-intensity="1.2" exposure="0.9" alt="Deka PCB 3D model">
+      <button class="primary arButton" slot="ar-button">AR'de Ac</button>
+    </model-viewer>
+    <div class="arRotationHud" id="pcbArRotationHud">
+      <div class="arRotationMeta"><span>Y Rotation</span><b id="pcbArYawLabel">0°</b></div>
+      <input id="pcbArYawSlider" type="range" min="0" max="360" step="1" value="0" aria-label="Rotate PCB model around Y axis">
+    </div>
+    <div class="arStatus" id="pcbArStatus">AR model hazirlaniyor.</div>
+  </div>
+</div>
+<div class="xrArOverlay" id="xrArOverlay">
+  <div class="xrArTop">
+    <div><b>Deka Interactive AR</b><span id="xrArHint">Zemini tara, sonra karta dokunup yerleştir.</span></div>
+    <button class="btn" id="xrArClose" type="button">Close</button>
+  </div>
+  <canvas id="xrArCanvas"></canvas>
+  <div class="xrReticleHint" id="xrReticleHint">Zemin aranıyor...</div>
+  <div id="ardenix-ar-glass-joystick" aria-label="AR rotation ring">
+    <svg id="ar-rotation-svg" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <linearGradient id="glassGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16"></stop>
+          <stop offset="42%" stop-color="#ffffff" stop-opacity="0.035"></stop>
+          <stop offset="100%" stop-color="#000000" stop-opacity="0.28"></stop>
+        </linearGradient>
+        <linearGradient id="borderGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.62"></stop>
+          <stop offset="50%" stop-color="#60a5fa" stop-opacity="0.28"></stop>
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.12"></stop>
+        </linearGradient>
+        <filter id="neonGlow" x="-35%" y="-35%" width="170%" height="170%">
+          <feGaussianBlur stdDeviation="5" result="blur"></feGaussianBlur>
+          <feMerge><feMergeNode in="blur"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge>
+        </filter>
+      </defs>
+      <circle cx="120" cy="120" r="95" class="glass-ring"></circle>
+      <circle cx="120" cy="120" r="80" class="dashed-ring"></circle>
+      <circle cx="120" cy="120" r="95" class="ring-touch-zone"></circle>
+      <path d="M120,32 L125,41 L115,41 Z" class="direction-arrow direction-arrow-primary"></path>
+      <text x="120" y="55" class="dial-text">0°</text>
+      <path d="M208,120 L199,115 L199,125 Z" class="direction-arrow"></path>
+      <text x="188" y="124" class="dial-text">90°</text>
+      <path d="M120,208 L115,199 L125,199 Z" class="direction-arrow"></path>
+      <text x="120" y="188" class="dial-text">180°</text>
+      <path d="M32,120 L41,125 L41,115 Z" class="direction-arrow"></path>
+      <text x="54" y="124" class="dial-text">270°</text>
+      <g id="ar-live-needle">
+        <line x1="120" y1="120" x2="120" y2="32" stroke="rgba(96,165,250,0.42)" stroke-width="1.6"></line>
+        <circle cx="120" cy="32" r="9" fill="#2563eb" stroke="#ffffff" stroke-width="2.5" filter="url(#neonGlow)"></circle>
+      </g>
+      <circle cx="120" cy="120" r="3" fill="#60a5fa" opacity="0.65"></circle>
+    </svg>
+    <div id="ar-rotation-readout">0°</div>
+  </div>
+  <div class="xrArHud">
+    <div class="xrYawDial" id="xrYawDial" aria-hidden="true">
+      <span class="d0">0°</span><span class="d90">90°</span><span class="d180">180°</span><span class="d270">270°</span>
+      <i></i>
+    </div>
+    <div class="xrHudRow"><span>Y Rotation</span><b id="xrYawLabel">0°</b></div>
+    <input id="xrYawSlider" type="range" min="0" max="360" step="1" value="0">
+    <div class="xrHudRow"><span>Scale</span><b id="xrScaleLabel">1.00x</b></div>
+    <input id="xrScaleSlider" type="range" min="20" max="300" step="1" value="100">
+    <div class="xrHudActions">
+      <button class="btn" id="xrPlaceReset" type="button">Reset Pose</button>
+      <button class="btn" id="xrFlipModel" type="button">Flip</button>
+    </div>
+  </div>
+</div>
+
+  <div class="compareSessionPrompt" id="compareSessionPrompt" hidden aria-modal="true" role="dialog">
+    <div class="compareSessionPromptCard">
+      <div class="compareSessionPromptHead"><div><small id="compareSessionPromptEyebrow">PROJE GÜVENLİĞİ</small><h3 id="compareSessionPromptTitle">Yeni Karşılaştırma</h3></div><button type="button" id="compareSessionPromptClose" aria-label="Kapat">×</button></div>
+      <p id="compareSessionPromptText">Mevcut oturumda kaydedilmemiş değişiklikler var.</p>
+      <div class="compareSessionPromptMeta" id="compareSessionPromptMeta"></div>
+      <div class="compareSessionPromptActions">
+        <button type="button" class="projectSafetyButton projectSafetyCancel" id="compareSessionPromptCancel">İptal</button>
+        <button type="button" class="projectSafetyButton projectSafetyDiscard" id="compareSessionPromptDiscard">Kaydetmeden Devam Et</button>
+        <button type="button" class="projectSafetyButton projectSafetySave" id="compareSessionPromptSave">Projeyi Kaydet ve Devam Et</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="fileProcessOverlay" id="fileProcessOverlay" hidden aria-modal="true" role="dialog" aria-labelledby="fileProcessTitle">
+    <div class="fileProcessCard">
+      <div class="fileProcessHead">
+        <div class="fileProcessIcon"><span></span></div>
+        <div><small id="fileProcessEyebrow">FILE PROCESSING</small><h2 id="fileProcessTitle">Gerber dosyası hazırlanıyor</h2></div>
+      </div>
+      <div class="fileProcessName" id="fileProcessName" data-i18n-raw>-</div>
+      <div class="fileProcessProgressRow"><b id="fileProcessPercent">0%</b><span id="fileProcessStatus">Dosyalar hazırlanıyor...</span></div>
+      <div class="fileProcessTrack"><i id="fileProcessBar"></i></div>
+      <div class="fileProcessStages" id="fileProcessStages">
+        <div data-stage="upload"><span>1</span><b>Yükleme</b></div>
+        <div data-stage="extract"><span>2</span><b>Dosya Açma</b></div>
+        <div data-stage="scan"><span>3</span><b>Tarama</b></div>
+        <div data-stage="parse"><span>4</span><b>Parse</b></div>
+        <div data-stage="finalize"><span>5</span><b>Hazırlama</b></div>
+      </div>
+      <div class="fileProcessCurrent" id="fileProcessCurrent">Backend parser hazırlanıyor.</div>
+      <div class="fileProcessMetrics">
+        <div><span>Dosya</span><b id="fileProcessFiles">0 / 0</b></div>
+        <div><span>Katman</span><b id="fileProcessLayers">0</b></div>
+        <div><span>Obje</span><b id="fileProcessObjects">0</b></div>
+        <div><span>Süre</span><b id="fileProcessElapsed">0.0 sn</b></div>
+      </div>
+      <div class="fileProcessActions"><button type="button" class="btn" id="fileProcessCancel">İptal</button></div>
+    </div>
+  </div>
+
+  <div class="modalBackdrop" id="sourcePropertiesModal" aria-modal="true" role="dialog">
+    <div class="editToolsModal sourcePropertiesCard">
+      <button class="modalCloseX" type="button" data-edit-close="sourcePropertiesModal" title="Close">×</button>
+      <h2>Source Properties</h2>
+      <p class="editToolsLead" id="sourcePropertiesLead">Aktif kaynak dönüşümü</p>
+      <div class="editToolsGrid">
+        <label><span>Source</span><input id="sourcePropName" type="text" readonly></label>
+        <label><span>Objects</span><input id="sourcePropObjects" type="text" readonly></label>
+        <label><span>Offset X (mm)</span><input id="sourcePropX" type="number" step="0.001"></label>
+        <label><span>Offset Y (mm)</span><input id="sourcePropY" type="number" step="0.001"></label>
+        <label><span>Rotation</span><select id="sourcePropRotation"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+        <label class="editToolsCheck" title="X koordinatını ters çevirir: Sol ↔ Sağ"><input id="sourcePropMirrorX" type="checkbox"><span>Mirror X (Sol ↔ Sağ)</span></label>
+        <label class="editToolsCheck" title="Y koordinatını ters çevirir: Üst ↔ Alt"><input id="sourcePropMirrorY" type="checkbox"><span>Mirror Y (Üst ↔ Alt)</span></label>
+        <label class="editToolsCheck"><input id="sourcePropLocked" type="checkbox"><span>Lock Source</span></label>
+      </div>
+      <div class="editToolsHint">Sayısal dönüşüm bütün kaynak grubuna uygulanır. Gerber geometrisi dışında proje yapısı değiştirilmez.</div>
+      <div class="editToolsActions"><button class="btn" type="button" data-edit-close="sourcePropertiesModal">Cancel</button><button class="primary" type="button" id="sourcePropertiesApply">Apply</button></div>
+    </div>
+  </div>
+
+  <div class="modalBackdrop" id="measurementPropertiesModal" aria-modal="true" role="dialog">
+    <div class="editToolsModal measurementPropertiesCard">
+      <button class="modalCloseX" type="button" data-edit-close="measurementPropertiesModal" title="Close">×</button>
+      <h2>Measurement Properties</h2>
+      <p class="editToolsLead" id="measurementPropertiesLead">Seçili ölçüm</p>
+      <div class="editToolsGrid">
+        <label><span>Measurement Type</span><input id="measurePropKind" type="text" readonly></label>
+        <label><span>Custom Label</span><input id="measurePropLabel" type="text" maxlength="80" placeholder="Optional engineering label"></label>
+        <label><span>Color</span><input id="measurePropColor" type="color" value="#22d3ee"></label>
+        <label><span>Font Size (mm)</span><input id="measurePropFontSize" type="number" min="0.5" max="10" step="0.001"></label>
+        <label><span>Line Width (mm)</span><input id="measurePropLineWidth" type="number" min="0.03" max="2" step="0.01"></label>
+        <label><span>Label Mode</span><select id="measurePropLabelMode"><option value="compact">Compact</option><option value="standard">Standard</option><option value="detailed">Detailed</option></select></label>
+        <label class="editToolsCheck"><input id="measurePropLocked" type="checkbox"><span>Lock Measurement</span></label>
+      </div>
+      <div class="editToolsHint">Bu işlem yalnız ölçüm/markup bilgisini değiştirir; Gerber geometrisine dokunmaz.</div>
+      <div class="editToolsActions"><button class="btn" type="button" data-edit-close="measurementPropertiesModal">Cancel</button><button class="primary" type="button" id="measurementPropertiesApply">Apply</button></div>
+    </div>
+  </div>
+
+  <div class="modalBackdrop" id="engineeringNoteModal" aria-modal="true" role="dialog">
+    <div class="editToolsModal noteEditorCard">
+      <button class="modalCloseX" type="button" data-edit-close="engineeringNoteModal" title="Close">×</button>
+      <h2>Engineering Note / Marker</h2>
+      <p class="editToolsLead" id="engineeringNotePosition">X 0.000 · Y 0.000 mm</p>
+      <div class="editToolsGrid noteGrid">
+        <label class="span2"><span>Title</span><input id="engineeringNoteTitle" type="text" maxlength="80" placeholder="Kontrol edilecek bölge"></label>
+        <label><span>Type</span><select id="engineeringNoteSeverity"><option value="info">Info</option><option value="warning">Warning</option><option value="critical">Critical</option><option value="approved">Approved</option></select></label>
+        <label><span>Color</span><input id="engineeringNoteColor" type="color" value="#38bdf8"></label>
+        <label class="span2"><span>Note</span><textarea id="engineeringNoteText" rows="5" maxlength="500" placeholder="Mühendislik notunu yaz..."></textarea></label>
+        <label class="span2 engineeringNoteLink"><input id="engineeringNoteLinkSelection" type="checkbox"><span><b>Seçili stencil padini / padlerini nota bağla</b><small id="engineeringNoteLinkInfo">Bağlı stencil padi yok.</small></span></label>
+      </div>
+      <div class="editToolsActions"><button class="btn danger" type="button" id="engineeringNoteDelete" hidden>Delete</button><span></span><button class="btn" type="button" data-edit-close="engineeringNoteModal">Cancel</button><button class="primary" type="button" id="engineeringNoteSave">Save Note</button></div>
+    </div>
+  </div>
+
+<div id="bareBoard4" role="dialog" aria-modal="true" aria-labelledby="bareTitle4" hidden>
+<header><img src="/static/assets/deka-bird-icon.png?v=100alpha526deka" alt=""><strong id="bareTitle4">DEKA · 3D Bare Board · 5.2</strong><button id="bareFit4">Fit / ISO</button><button id="bareTop4">Üst</button><button id="bareBottom4">Alt</button><button id="bareSide4">Yan</button><select id="bareProjection4" aria-label="Projeksiyon"><option value="perspective">Perspektif</option><option value="ortho">Ortografik</option></select><button id="barePng4" title="Mevcut 3D görünümünü PNG kaydet">Görüntü al</button><button id="barePdf4" title="Üst, alt ve yan görünümü tek PDF kaydet">3 Görünüş PDF</button><button id="bareMeasurementPdf492" disabled title="Kayıtlı ölçümleri ayrı görsellerle PDF al">Ölçüm PDF Al</button><button id="bareClose4">2D Viewer ↩</button></header>
+<div class="bareMain"><div class="bareStage"><canvas id="bareCanvas4" aria-label="3D çıplak PCB önizlemesi"></canvas><svg id="bareOverlay49" aria-hidden="true"></svg><div id="bareNotice4" role="status" hidden></div><div id="bareCube46" aria-label="3D yön seçici"><svg viewBox="0 0 100 82" aria-label="Yön küpü"><g stroke="#a1b8ac" stroke-width="1.2"><path data-dir="top" tabindex="0" role="button" aria-label="Üst" d="M50 4 88 24 50 44 12 24Z" fill="#73877c"/><path data-dir="front" tabindex="0" role="button" aria-label="Ön" d="M12 24 50 44 50 80 12 60Z" fill="#42574d"/><path data-dir="right" tabindex="0" role="button" aria-label="Sağ" d="M50 44 88 24 88 60 50 80Z" fill="#526b5f"/></g><g fill="white" text-anchor="middle" font-size="10" font-weight="600" pointer-events="none"><text x="50" y="27">ÜST</text><text x="31" y="54">ÖN</text><text x="69" y="54">SAĞ</text></g></svg><div class="bareCubeBack"><button data-dir="bottom" title="Alt">Alt</button><button data-dir="back" title="Arka">Arka</button><button data-dir="left" title="Sol">Sol</button></div></div></div><aside>
+<div class="bareOptionsTitle">View Options <small>3D görünüm</small></div><div class="bareTabs46" role="group" aria-label="Görünüm ayarları"><button id="bareBasic46" type="button" aria-pressed="true">Temel</button><button id="bareAdvanced46" type="button" aria-pressed="false">Gelişmiş</button><button id="bareInspect49" type="button" aria-pressed="false">İnceleme</button></div><section id="bareBasicPane46">
+<label>Gerber kaynağı<select id="bareSource4"></select></label><label>Görünüm profili<select id="barePreset48"><option value="real">Gerçekçi PCB</option><option value="copper">Bakır inceleme</option><option value="mechanical">Mekanik inceleme</option><option value="xray">X-Ray (yüzey bakırı)</option></select></label><h3>Malzeme (kullanıcı varsayımı)</h3><label>PCB kalınlığı (mm)<input id="bareThickness4" type="number" value="1.6" min="0.2" max="6" step="0.1"></label><label>Maske rengi<select id="bareMask4"><option value="#286c42">Yeşil</option><option value="#252729">Siyah</option><option value="#23588b">Mavi</option><option value="#9b3336">Kırmızı</option><option value="#e5e3d8">Beyaz</option></select></label><label>Yüzey kaplaması<select id="bareFinish4"><option value="#c7cbd0">HASL / gümüş görünümü</option><option value="#d3b16b">ENIG / altın görünümü</option><option value="#b77d4f">OSP / bakır görünümü</option></select></label>
+<h3>Katmanlar · 3D'ye özel</h3><small>Bakır ve mekanik profilleri bazı yüzeyleri geçici gizler; katman seçimleri korunur.</small><div id="bareLayers4"></div></section><section id="bareAdvancedPane46" hidden><details open><summary>Fiziksel kontur</summary><label>Fiziksel panel konturu<select id="bareProfile4"></select></label><label class="bareCheck"><input id="bareInner4" type="checkbox"> Ayrı kapalı iç halkaları gerçek boşluk olarak onayla</label><small>Açıkça çizilmiş dış panel halkası otomatik kullanılabilir. İç boşluk onayı yalnız ayrı kapalı halkalar içindir. Tam boy ayırma adayları aşağıda yönetilir. Geçersiz seçimde önceki model korunur.</small><small id="bareInnerHint481" role="status"></small><small id="bareProfileInfo47" role="status"></small>
+</details><details><summary>Panelleme / V-cut</summary><small id="barePanelInfo4"></small><label>Ayırma görünümü<select id="bareScoreMode4"><option value="vcut">V-cut simülasyonu (varsayım)</option><option value="outline">Sadece ayırma çizgileri</option><option value="none">Kapalı</option></select></label><div id="bareScores4"></div><label>Bıçak açısı (°)<input id="bareScoreAngle4" type="number" min="20" max="60" step="1" value="30"></label><label>Kalan FR4 (%)<input id="bareScoreWeb4" type="number" min="10" max="90" step="any" value="33.3333"></label><small id="bareScoreInfo4"></small><small>Çift taraflı skor varsayımı; üretim yöntemi ve kesim derinliği Gerber'dan doğrulanmış değildir. Freze takım yolu otomatik kesilmez.</small></details><details><summary>Görsel kalınlık</summary><label>Z ölçeği <output id="bareZLabel46">1×</output><input id="bareZ46" type="range" min="1" max="10" step="1" value="1"></label><small>Yalnız görünüm; gerçek kalınlık ve PDF ölçüleri değişmez.</small></details><details><summary>Geometri doğrulama</summary><label class="bareCheck"><input id="bareWarnings46" type="checkbox" checked> Uyarı bandını göster</label><small>Model oluşturma hataları her zaman gösterilir.</small><div id="bareDiagnostics46" role="status"></div></details><details><summary>İç freze / kesimler (manuel)</summary><label>Kesim katmanı<select id="bareRouteLayer47"></select></label><label>Kesim türü<select id="bareRouteMode47"><option value="none">Kapalı</option><option value="closed">Kapalı iç boşluk konturları</option><option value="tool">Bağımsız düz takım yolları</option></select></label><label>Takım çapı (mm)<input id="bareRouteDiameter47" type="number" min="0.2" max="6" step="0.1" value="2"></label><small id="bareRouteHint481" role="status"></small><small>Önce katmanı seçin. Yalnız birbirinden bağımsız, tamamen içte kalan kesimler. Takım çapı kullanıcı varsayımıdır. Kenar kesişimi ve birleşik yollar reddedilir.</small></details><details><summary>Malzeme / ışık</summary><label>Aydınlatma<select id="bareLighting48"><option value="studio">Stüdyo</option><option value="classic">Klasik (4.7)</option></select></label><label>Maske parlaklığı<input id="bareGloss48" type="range" min="0" max="100" value="55"></label><label>Işık etkisi<input id="bareLight48" type="range" min="0" max="100" value="100"></label><label class="bareCheck"><input id="bareFiber48" type="checkbox" checked> FR4 kenar dokusu</label><small id="bareLightingInfo48" role="status"></small><small>Görünüm profilleri yalnız 3D yüzeyleri etkiler. X-Ray mevcut dış bakırı vurgular; iç stackup göstermez. Kaplama ve doku görsel varsayımdır.</small></details></section><section id="bareInspectPane49" hidden><details><summary>Kesit alma</summary><label class="bareCheck"><input id="bareSectionOn49" type="checkbox"> Kesiti etkinleştir</label><label>Eksen<select id="bareSectionAxis49"><option value="x">X</option><option value="y">Y</option><option value="z">Z (kalınlık)</option></select></label><label>Konum <output id="bareSectionLabel49">Kesit kapalı</output><input id="bareSectionPos49" type="range" min="0" max="100" step="0.1" value="50"></label><label class="bareCheck"><input id="bareSectionFlip49" type="checkbox"> Yönü ters çevir</label><small>Açık kesit: mevcut yüzeyleri kırpar, yeni kesit yüzeyi veya iç bakır üretmez. Z=0 kartın orta düzlemidir.</small></details><details><summary>3D ölçüm ve delik inceleme</summary><label>Seçim modu<select id="barePickMode49"><option value="none">Kapalı / hareket</option><option value="surface">İki fiziksel yüzey noktası</option><option value="centers">İki delik merkezi (XY)</option><option value="hole">Delik / slot bilgisi</option></select></label><small>Sol tıklama seçer, sürükleme orbit olarak kalır. Esc seçim modunu kapatır. Ölçü fiziksel mm; X/Y çalışma koordinatı, Z orta düzleme göre. Görsel Z çarpanı ölçüye katılmaz.</small><details><summary>Nokta yakalama (Snap)</summary><label class="bareCheck"><input id="bareSnapOn491" data-snap491 type="checkbox" checked> Akıllı yakalama</label><label class="bareCheck"><input id="bareSnappad491" data-snap491 type="checkbox" checked> Pad merkezi</label><label class="bareCheck"><input id="bareSnaphole491" data-snap491 type="checkbox" checked> Delik merkezi</label><label class="bareCheck"><input id="bareSnapslot491" data-snap491 type="checkbox" checked> Slot merkezi</label><label class="bareCheck"><input id="bareSnapcorner491" data-snap491 type="checkbox" checked> Köşe noktaları</label><label class="bareCheck"><input id="bareSnapendpoint491" data-snap491 type="checkbox" checked> Çizgi uçları</label><label class="bareCheck"><input id="bareSnapmidpoint491" data-snap491 type="checkbox" checked> Çizgi orta noktaları</label><small>Yalnız görünür tarafın kaynak geometrisi. Kesitte veya çok eğik açıda yakalama sınırlı olabilir. Delik merkezi fiziksel yüzey değil, referans noktasıdır.</small></details><small id="bareSnapStatus491" role="status">Fareyi pad, delik veya çizgi noktasına getir.</small><div class="bareResult49" id="bareMeasureResult49" role="status">Henüz ölçüm yok.</div><label>Kayıt adı (ölçüm / delik)<input type="text" id="bareMeasureName492" maxlength="100" data-report-edit492 placeholder="Ölçüm 01"></label><button type="button" id="bareSaveMeasure492" disabled>Ölçümü kaydet</button><button type="button" id="bareClear49">Seçimleri temizle</button><div class="bareResult49" id="bareHoleResult49" role="status">Deliğe veya slot açıklığına tıklayın.</div><button type="button" id="bareHoleFocus49" disabled>Deliğe odaklan</button><small id="bareOriginStatus491">Gerber Origin (0,0)</small><button type="button" id="bareOriginSet491" disabled>Seçili noktayı User Origin yap</button><button type="button" id="bareOriginReset491" disabled>Gerber Origin’e dön</button><label class="bareCheck"><input id="bareOriginVisible492" type="checkbox" checked> Origin göstergesini göster</label></details><details><summary>Kayıtlı ölçümler</summary><small id="bareReportCount492">0 kayıt</small><label>PDF düzeni<select id="bareReportLayout492"><option value="compact">Kompakt (3 ölçüm / sayfa)</option><option value="detail">Detaylı (1 ölçüm / sayfa)</option></select></label><div id="bareSavedList492"></div><small>Görseller kayıt anından; eski geometriye ait kayıtlar yalnız raporda kalır.</small></details><details><summary>Fiziksel referanslar</summary><small id="barePhysical49">Geçerli model yok.</small><small>Kesit ve aktif seçim geçicidir; kayıtlı ölçümler proje ile saklanır. 3 Görünüş PDF tam kart, PNG mevcut kesit (ölçüm işaretleri hariç). Ölçüm PDF kayıtlı görselleri kullanır. Üretim onayı değildir.</small></details></section><div class="bareHint"><small>Sol sürükle: orbit · sağ/Shift sürükle: pan · tekerlek: zoom. 3D ayarları proje kaydına dahil edilir. Birleşik/kenar freze, kör/gömülü via ve stackup desteklenmez.</small></div><button type="button" id="bareReset46">Varsayılan 3D ayarlarına dön</button>
+</aside></div><div id="bareStatus4" role="status" aria-live="polite">3D hazırlığı</div></div>
+  <script src="/static/js/qrcode-generator.js?v=100alpha526"></script>
+  <script src="/static/js/i18n_alpha526.js?v=100alpha526"></script>
+  <script src="/static/js/app.js?v=100alpha526"></script>
+  <script src="/static/js/renderer_v2.js?v=100alpha526"></script>
+  <script src="/static/js/render_pool_v104.js?v=100alpha526"></script>
+  <script src="/static/js/compare_sessions.js?v=100alpha526"></script>
+  <script src="/static/js/edit_tools.js?v=100alpha526"></script>
+  <script src="/static/js/analyze.js?v=100alpha526"></script>
+  <script src="/static/js/workspace_v980.js?v=100alpha526"></script>
+  <script src="/static/js/transform_ui_alpha511.js?v=100alpha526"></script>
+  <script src="/static/js/ux_shell_v10620.js?v=100alpha526"></script>
+  <script src="/static/js/menu_hover_v10625.js?v=100alpha526"></script>
+  <script src="/static/js/pcb-manufacturing-alpha4.js?v=100alpha526"></script>
+<aside id="gpuLab523" hidden aria-label="GPU teşhis paneli">
+<header><span>Motor teşhisi</span><button id="gpuLabClose523" type="button" aria-label="Kapat">×</button></header>
+<strong id="gpuRoute523">—</strong><div id="gpuCounts523">—</div>
+<dl><dt>Çizim sıklığı</dt><dd id="gpuRate523">—</dd><dt>CPU çizim p95</dt><dd id="gpuCpu523">—</dd><dt>GPU tamponu</dt><dd id="gpuBuffer523">—</dd></dl>
+<button id="gpuClear523" type="button">Ölçümü sıfırla</button><small>Hareket sırasında ölçülür; ekran FPS veya GPU donanım zamanı değildir.</small>
+
+<small id="gpuDetail523">Mevcut motor</small><small>GPU varsayılan olarak etkin. Uyumsuz durumda otomatik olarak uyumluluk motoruna dönülür.</small>
+</aside>
+<script src="/static/js/gpu_lab_alpha523.js?v=100alpha526"></script>
+</body>
+</html>

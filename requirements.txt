@@ -1,0 +1,5 @@
+reportlab>=4.2,<5
+Pillow>=10,<13
+rarfile>=4.2,<5
+# Optional JSON speed accelerator (installed opportunistically by start-windows.bat):
+# orjson>=3.10,<4

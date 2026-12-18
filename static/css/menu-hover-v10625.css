@@ -1,0 +1,8 @@
+/* V10.6.25. Keep nested menus usable when pointer briefly leaves an item. */
+.menubar .menu.hover-linger > .menuPanel,
+.menubar .menuItem.hasSub.hover-linger > .subPanel { display:block; }
+/* Close the tiny horizontal gap between parent and child. */
+.menubar .menuItem.hasSub > .subPanel::before {
+  content:"";position:absolute;left:-12px;top:0;width:12px;height:100%;pointer-events:auto;
+}
+.menubar .menuItem.hasSub > .subPanel { margin-left:-2px; }

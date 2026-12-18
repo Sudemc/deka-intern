@@ -1,0 +1,50 @@
+/* Ardenix CAM Studio V10.6.4 — Viewer UX Freeze
+   The workspace grows with the active license. Upgrade discovery belongs to
+   the license center, not to disabled tabs inside the production canvas. */
+[hidden],
+[data-access-state="hidden"],
+.workspaceModuleTabs[hidden],
+.workspaceMore[hidden],
+.workspaceMoreMenu [data-workspace-mode][hidden],
+.workspaceModuleTabs button[data-workspace-mode][hidden],
+.startCard[hidden],
+.startNav [data-module-id][hidden],
+.menu[hidden],
+.menuItem[hidden],
+[data-license-development][hidden]{display:none!important}
+
+/* A single Viewer does not need a module switcher. Keep the project context
+   and account plan visible and let the project title use the freed space. */
+.workspaceModuleTabs[hidden]+.workspaceAccount{justify-self:end}
+
+/* Compact, icon-only measurement toolbox. Grouping communicates function
+   without bringing the large labels back into the canvas. */
+body.measurementToolsOpen .measurementTray .dimTools{
+  display:inline-flex!important;
+  align-items:center;
+  gap:4px!important;
+}
+body.measurementToolsOpen .measurementTray .dimGroup{
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  padding-right:6px;
+  margin-right:2px;
+  border-right:1px solid #314766;
+}
+body.measurementToolsOpen .measurementTray .dimGroup:last-child{
+  padding-right:0;
+  margin-right:0;
+  border-right:0;
+}
+
+/* Renderer selection and performance counters are developer diagnostics.
+   Production users see only CAM state: units, tool, coordinates and layers. */
+body:not(.developerDiagnostics) .statusFps,
+body:not(.developerDiagnostics) .statusDraw,
+body:not(.developerDiagnostics) .rendererV2Status{display:none!important}
+
+@media(max-width:1180px){
+  .workspaceModuleTabs[hidden]{display:none!important}
+  .workspaceMore[hidden]{display:none!important}
+}

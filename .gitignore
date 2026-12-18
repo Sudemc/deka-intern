@@ -1,0 +1,17 @@
+# Local runtime and private data
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+*.log
+*.zip
+*.rar
+*.arxcam
+*.pdf
+*.pem
+*.key
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,10 @@
+const assert=require('assert'),a=require('../static/js/pcb-manufacturing-alpha4.js');
+const line=(p,q)=>({type:'line',x1:p[0],y1:p[1],x2:q[0],y2:q[1],w:.02});
+const r=[[0,0],[10,0],[10,4],[7,4],[7,10],[0,10]];
+const e=r.map((p,i)=>line(p,r[(i+1)%r.length])); e[3].x1+=.000254;
+const aux=line([2,2],[3,3]),l={kind:'outline',objects:[aux,...e.slice(3).reverse(),...e.slice(0,3)]};
+const p=a.panelProfile(l);assert(p.complex);assert.equal(p.rings[0].length,6);assert.equal(p.ignored,1);assert(p.contains([5,5]));assert(!p.contains([9,8]));assert.equal(a.scoreCandidates(p).length,0);
+assert.throws(()=>a.panelProfile({...l,objects:[aux,...e.slice(0,-1)]}));assert.throws(()=>a.panelProfile({...l,objects:[...l.objects,line([9,8],[9,9])]}));assert.throws(()=>a.panelProfile({...l,objects:[...l.objects,line([6,9],[9,2])]}));
+const large=e.map(o=>({...o}));large[3].x1+=.01;assert.throws(()=>a.panelProfile({...l,objects:[aux,...large]}));
+const inner=[[1,1],[2,1],[2,2],[1,2]];assert.throws(()=>a.panelProfile({...l,objects:[...l.objects,...inner.map((p,i)=>line(p,inner[(i+1)%4]))]}));
+console.log('PASS nonrectangular contour, sub-micron endpoint joins, concavity retained, open/ambiguous/crossing contours rejected; no false V-cut');
