@@ -8,13 +8,24 @@ from decimal import Decimal
 import io
 from pathlib import Path
 import re
+from threading import Lock
 import unicodedata
 from typing import Any, BinaryIO
+import weakref
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from pypdf import PdfReader
 
+from bom_enricher.canonical_rules import (
+    apply_zero_pad,
+    build_dictionary_gap_report,
+    get_canonical_mfr_aliases,
+    get_serial_counter_value,
+    load_canonical_overrides,
+    recover_blank_rule_value,
+)
 from bom_enricher.comparison import (
     KNOWN_MANUFACTURERS,
     RuleBook,
@@ -23,8 +34,9 @@ from bom_enricher.comparison import (
     _normalize_attribute,
     load_rulebook,
 )
+from bom_enricher.component_store import same_mpn
 from bom_enricher.pdf_renderer import select_and_render_pages
-from bom_enricher.vision_client import VisionLLMClient
+from bom_enricher.vision_client import VisionLLMClient, select_relevant_text_window
 from bom_enricher.semantic_parser import (
     _extract_capacitance,
     _extract_resistance,
@@ -32,10 +44,78 @@ from bom_enricher.semantic_parser import (
     _extract_voltage,
     _extract_tolerance,
     _extract_package,
+    _normalize_mega,
     _format_cap,
     _format_res,
     _format_ind,
 )
+
+_EXCEL_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_excel_cell(value: Any) -> Any:
+    """Strip XML-illegal characters, cap length, and neutralize Excel formula injection (CWE-1236)."""
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    s = str(value)
+    s = ILLEGAL_CHARACTERS_RE.sub("", s)
+    if len(s) > 32767:
+        s = s[:32764] + "..."
+    stripped = s.lstrip()
+    if stripped and stripped[0] in _EXCEL_FORMULA_PREFIXES:
+        s = "'" + s
+    return s
+
+
+def _parse_power_watts(text: str) -> float | None:
+    """Parse wattage string (e.g. '1/10W', '2W', '250mW', '0.125W') into Watts."""
+    if not text:
+        return None
+    s = text.strip().replace(",", ".")
+    m_frac = re.search(r"\b(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)\s*(mw|w)\b", s, re.I)
+    if m_frac:
+        num, den, unit = float(m_frac.group(1)), float(m_frac.group(2)), m_frac.group(3).lower()
+        if den == 0:
+            return None
+        val = num / den
+        return val / 1000.0 if unit == "mw" else val
+    m_dec = re.search(r"(?<![/\d.])(\d+(?:\.\d+)?)\s*(mw|w)\b", s, re.I)
+    if m_dec:
+        val, unit = float(m_dec.group(1)), m_dec.group(2).lower()
+        return val / 1000.0 if unit == "mw" else val
+    return None
+
+
+def _parse_current_amps(text: str) -> float | None:
+    """Parse current string (e.g. '500mA', '0.5A', '3A', '250uA') into Amperes."""
+    if not text:
+        return None
+    s = text.strip().replace(",", ".").replace("µ", "u").replace("μ", "u")
+    m = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(ua|ma|a)\b", s, re.I)
+    if not m:
+        return None
+    val, unit = float(m.group(1)), m.group(2).lower()
+    if unit == "ma":
+        return val / 1000.0
+    if unit == "ua":
+        return val / 1_000_000.0
+    return val
+
+
+def _parse_voltage_volts(text: str) -> float | None:
+    """Parse voltage string (e.g. '3.3V', '20VAC', '1kV', '500mV') into Volts."""
+    if not text:
+        return None
+    s = text.strip().replace(",", ".")
+    m = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(kv|mv|vac|vdc|vrms|v)\b", s, re.I)
+    if not m:
+        return None
+    val, unit = float(m.group(1)), m.group(2).lower()
+    if unit == "kv":
+        return val * 1000.0
+    if unit == "mv":
+        return val / 1000.0
+    return val
 
 PARASITIC_RESISTANCE_RE = (
     r"\b(?:(?:coil|contact|thermal|junction|insulation|equivalent\s+series|esr|dc|dcr|series|lead|conductor|winding|ground)\s+resistance"
@@ -121,19 +201,29 @@ def _extract_frequency_hz(text: str) -> float | None:
 
 
 _DEFAULT_RULEBOOK: RuleBook | None = None
+_DEFAULT_RULEBOOK_SIG: tuple[int, int] | None = None
+_DEFAULT_RULEBOOK_LOCK = Lock()
 
 
 def get_default_rulebook() -> RuleBook | None:
-    """Load and cache default rulebook from data/rules.xlsx if available."""
-    global _DEFAULT_RULEBOOK
-    if _DEFAULT_RULEBOOK is None:
-        rules_path = Path(__file__).resolve().parents[2] / "data" / "rules.xlsx"
-        if rules_path.exists():
+    """Load and cache default rulebook from data/rules.xlsx, reloading if modified on disk."""
+    global _DEFAULT_RULEBOOK, _DEFAULT_RULEBOOK_SIG
+    rules_path = Path(__file__).resolve().parents[2] / "data" / "rules.xlsx"
+    if not rules_path.exists():
+        return None
+    try:
+        st = rules_path.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return _DEFAULT_RULEBOOK
+    with _DEFAULT_RULEBOOK_LOCK:
+        if _DEFAULT_RULEBOOK is None or _DEFAULT_RULEBOOK_SIG != sig:
             try:
                 _DEFAULT_RULEBOOK = load_rulebook(rules_path)
+                _DEFAULT_RULEBOOK_SIG = sig
             except Exception:
-                _DEFAULT_RULEBOOK = None
-    return _DEFAULT_RULEBOOK
+                return _DEFAULT_RULEBOOK
+        return _DEFAULT_RULEBOOK
 
 
 @dataclass
@@ -156,6 +246,7 @@ class PropertyMapping:
     erp_code: str
     prefix: str = ""
     status: str = "TAM EŞLEŞTİ"  # "TAM EŞLEŞTİ", "YAKIN EŞLEŞTİ", "SÖZLÜKTE YOK"
+    code_offset: int | None = None  # Insertion position for unmapped slots, including hidden padding.
 
 
 @dataclass
@@ -183,9 +274,45 @@ class DatasheetAnalysisResult:
     llm_trace: list[dict[str, Any]] = field(default_factory=list)
     llm_specs: dict[str, Any] = field(default_factory=dict)
     regex_specs: dict[str, Any] = field(default_factory=dict)
+    is_verified: bool = False
+    resolution_source: str = ""
+    datasheet_url: str = ""
+    suggested_erp_template: str = ""
+    dictionary_gaps: list[dict[str, str]] = field(default_factory=list)
+    is_sibling_family: bool = False
+    datasheet_research: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def erp_issue(self) -> str:
+        if self.error:
+            return self.error
+        if self.is_catalog:
+            return "Katalog dokümanı — tam ürün kodunu seçin"
+        if self.is_sibling_family:
+            return "Benzer varyant bulundu — hedef ürünün doğrulanması gerekli"
+        if self.datasheet_research and self.datasheet_research.get("status") != "verified":
+            return "Üretici datasheet doğrulaması tamamlanamadı"
+        if self.material_type == "BİLİNMİYOR" or self.suggested_erp_code.strip() in ("", "—"):
+            return "ERP kodu bulunamadı"
+        if self.dictionary_gaps:
+            return f"Yeni Sözlük Tanımı Gerekli ({self.suggested_erp_template or self.suggested_erp_code})"
+        if "0XX" in self.suggested_erp_code:
+            return "ERP sayaç numarası gerekli"
+        missing = [p.attribute_name for p in self.properties if p.status == "BULUNAMADI"]
+        if missing:
+            return "Eksik özellikler: " + ", ".join(missing)
+        if not self.is_verified and is_critical_spec_missing(self.material_type, self.raw_specs, strict=True):
+            return "Kritik teknik özellikler eksik"
+        return ""
+
+    @property
+    def erp_status(self) -> str:
+        return self.erp_issue or ("Onaylı" if self.is_verified else "Öneri — doğrulama gerekli")
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "erp_status": self.erp_status,
+            "erp_complete": not self.erp_issue,
             "filename": self.filename,
             "part_number": self.part_number,
             "material_type": self.material_type,
@@ -195,18 +322,25 @@ class DatasheetAnalysisResult:
             "suggested_description": self.suggested_description,
             "rich_description": self.rich_description or self.suggested_description,
             "suggested_erp_code": self.suggested_erp_code,
+            "suggested_erp_template": self.suggested_erp_template or self.suggested_erp_code,
+            "dictionary_gaps": self.dictionary_gaps,
             "erp_code": self.suggested_erp_code,
             "page_count": self.page_count,
             "analyzed_pages": self.analyzed_pages,
             "summary_text": self.summary_text,
             "error": self.error,
             "is_catalog": self.is_catalog,
+            "is_sibling_family": self.is_sibling_family,
+            "datasheet_research": self.datasheet_research,
             "detected_part_numbers": self.detected_part_numbers,
             "analysis_method": self.analysis_method,
             "llm_status": self.llm_status,
             "llm_trace": self.llm_trace,
             "llm_specs": self.llm_specs,
             "regex_specs": self.regex_specs,
+            "is_verified": self.is_verified,
+            "resolution_source": self.resolution_source or self.analysis_method,
+            "datasheet_url": self.datasheet_url,
             "properties": [
                 {
                     "attribute_name": p.attribute_name,
@@ -281,7 +415,6 @@ MATERIAL_TYPE_NAMES = {
     "JMP": "Jumper (JMP)",
     "SHI": "Shield / Koruma (SHI)",
     "SPR": "Yay / Spring (SPR)",
-    "ADP": "Adaptör (ADP)",
     "FLM": "Flash Bellek (FLM)",
     "BİLİNMİYOR": "Bilinmiyor",
 }
@@ -291,6 +424,8 @@ NORMALIZE_VLM_TYPE = {
     "DIODE": "DIO",
     "TRANSISTOR": "TRA",
     "TRANS": "TRA",
+    "BJT": "TRA",
+    "MOSFET": "FET",
     "CONNECTOR": "CON",
     "INDUCTOR": "IND",
     "RESISTOR": "RES",
@@ -299,6 +434,39 @@ NORMALIZE_VLM_TYPE = {
     "BUZZER": "BUZ",
     "VARISTOR": "VAR",
     "ANTENNA": "ANT",
+    "IC": "ICS",
+    "SMPS": "ICS",
+    "REGULATOR": "ICR",
+    "LDO": "ICR",
+    "MICROCONTROLLER": "MCU",
+    "OPTOCOUPLER": "OPT",
+    "PHOTOCOUPLER": "OPT",
+    "RELAY": "REL",
+    "SWITCH": "SWT",
+    "FUSE": "FUS",
+    "CRYSTAL": "CRY",
+    "OSCILLATOR": "CRY",
+    "OSC": "CRY",
+    "THERMISTOR": "TER",
+    "NTC": "TER",
+    "PTC": "TER",
+    "FERRITE": "FER",
+    "TRANSFORMER": "TRF",
+    "DISPLAY": "DSP",
+    "ADAPTER": "ADP",
+    "TRIAC": "TRI",
+    "THYRISTOR": "SCR",
+    "AMPLIFIER": "AMP",
+    "OPAMP": "AMP",
+    "OP-AMP": "AMP",
+    "TRANSCEIVER": "ICC",
+    "SENSOR": "ICC",
+    "MEMORY": "ICM",
+    "EEPROM": "ICM",
+    "FLASH": "ICM",
+    "LOGIC": "ICL",
+    "DRIVER": "ICD",
+    "POTENTIOMETER": "POT",
 }
 
 
@@ -328,10 +496,11 @@ def extract_pdf_data(stream_or_path: BinaryIO | bytes | Path, part_number: str |
             return "", 0, []
 
         # If small PDF (<= 15 pages), read all pages
+        cached_raw_pages: dict[int, str] = {}
         if total_pages <= 15:
             pages_to_read = list(range(total_pages))
         else:
-            # Prioritize key pages: always pages 0 and 1 (cover & main specifications)
+            # Prioritize key pages: always pages 0 and 1 (cover & main specifications); cap scan at 50 pages
             pages_set = {0, 1}
             pn_clean = re.sub(r"[^A-Za-z0-9]", "", part_number or "").casefold()
             keywords = (
@@ -341,12 +510,13 @@ def extract_pdf_data(stream_or_path: BinaryIO | bytes | Path, part_number: str |
                 "pin configuration", "terminal", "connection", "cable", "wire", "drawing",
                 "mechanical", "outline", "schematic", "application", "input", "output", "diagram"
             )
-            for i in range(total_pages):
+            max_scan = min(total_pages, 50)
+            for i in range(max_scan):
                 if len(pages_set) >= 20:
                     break
-                page_text = ""
                 try:
                     raw_text = reader.pages[i].extract_text() or ""
+                    cached_raw_pages[i] = raw_text
                     page_text = UNICODE_DASH_PATTERN.sub("-", raw_text)
                 except Exception:
                     continue
@@ -362,11 +532,14 @@ def extract_pdf_data(stream_or_path: BinaryIO | bytes | Path, part_number: str |
         analyzed_pages = []
         for idx in pages_to_read:
             try:
-                page_txt = reader.pages[idx].extract_text()
+                page_txt = cached_raw_pages.get(idx)
+                if page_txt is None:
+                    page_txt = reader.pages[idx].extract_text()
                 if page_txt:
-                    # Normalize Unicode characters (e.g. non-breaking spaces, symbols), Unicode dashes, and line breaks
+                    # Normalize Unicode characters, dashes, line breaks, and strip XML-illegal control bytes
                     clean_txt = unicodedata.normalize("NFKC", page_txt).replace("\r\n", "\n").replace("\r", "\n")
                     clean_txt = UNICODE_DASH_PATTERN.sub("-", clean_txt)
+                    clean_txt = ILLEGAL_CHARACTERS_RE.sub("", clean_txt)
                     extracted_parts.append(f"--- PAGE {idx + 1} ---\n" + clean_txt)
                     analyzed_pages.append(idx + 1)
             except Exception:
@@ -435,8 +608,8 @@ def is_automotive_qualified(part_number: str, text: str) -> bool:
     if pn_clean.startswith("RC") or pn_clean.startswith("PYU-RC") or pn_clean.startswith("GRM"):
         return False
 
-    # Explicit Automotive series prefixes
-    if re.match(r"^(?:AC|GCM|CGA|AT|AF)\d", pn_clean):
+    # Explicit Automotive series prefixes (Yageo AC/AT/AF, Murata GCM/GRT, TDK CGA, Wurth 784...)
+    if re.match(r"^(?:AC|GCM|GRT|CGA|AT|AF|784)\d", pn_clean):
         return True
 
     text_lower = text.casefold()
@@ -445,7 +618,7 @@ def is_automotive_qualified(part_number: str, text: str) -> bool:
     header_snippet = text_lower[:1500]
     auto_title_patterns = (
         "automotive grade", "automotive chip resistor", "automotive mlcc",
-        "aec-q200 qualified chip", "for automotive applications"
+        "aec-q200 qualified", "aec-q101 qualified", "for automotive applications",
     )
     if any(p in header_snippet for p in auto_title_patterns):
         if "not for automotive" in header_snippet or "refer to ac series" in header_snippet:
@@ -549,26 +722,30 @@ COVER_TITLE_PATTERNS: list[tuple[str, str, str]] = [
     ("FET", r"\b(?:power\s+mosfet|n-channel\s+(?:enhancement\s+mode\s+power\s+)?mosfet|p-channel\s+(?:enhancement\s+mode\s+power\s+)?mosfet|field\s+effect\s+transistor|dual\s+mosfet)\b", "MOSFET / FET"),
     # TRANSISTOR (BJT)
     ("TRA", r"\b(?:bipolar\s+(?:junction\s+)?transistor|npn\s+(?:general\s+purpose\s+)?transistor|pnp\s+(?:general\s+purpose\s+)?transistor|digital\s+transistor|darlington\s+transistor|small\s+signal\s+transistor|general\s+purpose\s+transistor)\b", "Transistör (TRA)"),
+    # TRANSFORMER & COMMON MODE CHOKE (before IND so DEKA common-mode chokes map to TRF while single-line power chokes stay IND)
+    ("TRF", r"\b(?:current\s+sense\s+transformer|current\s+transformer|pulse\s+transformer|isolation\s+transformer|isolation\s+and\s+data\s+interface\s+transformer|flyback\s+transformer|smps\s+transformer|standard\s+transformer|power\s+transformer|voltage\s+transformer|common\s+mode\s+choke|choke\s+comm[eo]n\s+mode|2\s*line\s+common\s+mode|(?:smd|th)\s+(?:[\w.-]+\s+type\s*,?\s*|[\w.-]+\s+package\s*,?\s*|\d+-smd\s*,?\s*)?choke\s+coil(?=\s*,)|(?:th|smd)\s+transformer(?=\s*,)|trf\s*-\s*none\s+part\s+number)\b", "Trafo (TRF)"),
+    # LDR (PHOTORESISTOR)
+    ("LDR", r"\b(?:photoresistors?|light\s+dependent\s+resistors?|cds\s+photocells?|\bldr\b)\b", "Foto Direnç (LDR)"),
     # INDUCTOR
-    ("IND", r"\b(?:power\s+choke|choke\s+coil|chip\s+inductor|power\s+inductor|smd\s+inductor|common\s+mode\s+choke|wire-wound\s+inductor|ferrite\s+inductor|shielded\s+power\s+inductor|molded\s+power\s+inductor|inductors?|chokes?)\b", "İndüktör / Bobin (IND)"),
+    ("IND", r"\b(?:power\s+choke|choke\s+coil\s+inductance|chip\s+inductor|power\s+inductor|smd\s+inductor|wire-wound\s+inductor|ferrite\s+inductor|shielded\s+power\s+inductor|molded\s+power\s+inductor)\b", "İndüktör / Bobin (IND)"),
     # VOLTAGE REGULATOR
     ("ICR", r"\b(?:voltage\s+regulator|low\s+dropout\s+(?:linear\s+)?regulator|ldo\s+regulator|linear\s+regulator|voltage\s+reference|shunt\s+regulator)\b", "Voltaj Regülatörü (ICR)"),
     # SMPS / POWER IC
-    ("ICS", r"\b(?:step-down\s+(?:converter|regulator|switcher)|step-up\s+(?:converter|regulator)|buck\s+converter|boost\s+converter|pwm\s+controller|switching\s+regulator|smps\s+controller|power\s+switch|off-line\s+switcher)\b", "SMPS Güç Entegresi (ICS)"),
+    ("ICS", r"\b(?:step-down\s+(?:converter|regulator|switcher)|step-up\s+(?:converter|regulator)|buck\s+converter|boost\s+converter|buck\s+switching\s+regulators?|boost\s+switching\s+regulators?|dc[/ ]dc\s+switching\s+regulators?|pwm\s+controller|switching\s+regulator|smps\s+controller|power\s+switch|off-line\s+switcher|power\s+management\s*\(pmic\)|pmic\)\s*,\s*linear\s+voltage\s+regulators?)\b", "SMPS Güç Entegresi (ICS)"),
     # MICROCONTROLLER
     ("MCU", r"\b(?:microcontroller|32-bit\s+(?:arm\s+)?mcu|8-bit\s+mcu|flash\s+microcontroller|arm\s+cortex-m\d*|pic\s+microcontroller)\b", "Mikrodenetleyici (MCU)"),
     # OPTOCOUPLER
     ("OPT", r"\b(?:photocoupler|optocoupler|optoisolator|phototransistor\s+optocoupler)\b", "Optokuplör (OPT)"),
     # RELAY
-    ("REL", r"\b(?:power\s+relay|miniature\s+relay|signal\s+relay|solid\s+state\s+relay|automotive\s+relay|pcb\s+relay|relays?)\b", "Röle (REL)"),
+    ("REL", r"\b(?:power\s+relay|miniature\s+relay|signal\s+relay|solid\s+state\s+relay|automotive\s+relay|pcb\s+relay)\b", "Röle (REL)"),
     # FUSE
     ("FUS", r"\b(?:resettable\s+fuse|ptc\s+fuse|smd\s+fuse|miniature\s+fuse|thermal\s+fuse|cartridge\s+fuse)\b", "Sigorta (FUS)"),
     # VARISTOR
     ("VAR", r"\b(?:metal\s+oxide\s+varistors?|siov\s+metal\s+oxide\s+varistors?|leaded\s+varistors?|varistors?|surge\s+absorbers?)\b", "Varistör (VAR)"),
     # THERMISTOR
-    ("TER", r"\b(?:ntc\s+thermistor|ptc\s+thermistor|thermistor|temperature\s+sensor)\b", "Termistör (TER)"),
+    ("TER", r"\b(?:ntc\s+thermistor|ptc\s+thermistor|thermistor)\b", "Termistör (TER)"),
     # CRYSTAL / OSCILLATOR
-    ("CRY", r"\b(?:(?:surface\s+mount\s+)?(?:microprocessor\s+)?crystals?|quartz\s+crystals?|crystal\s+units?|crystal\s+oscillators?|ceramic\s+resonators?|tcxo|vcxo|ocxo)\b", "Kristal / Osilatör (CRY)"),
+    ("CRY", r"\b(?:surface\s+mount\s+crystals?|microprocessor\s+crystals?|quartz\s+crystals?|crystal\s+units?|crystal\s+oscillators?|ceramic\s+resonators?|tcxo|vcxo|ocxo)\b", "Kristal / Osilatör (CRY)"),
     # SWITCH
     ("SWT", r"\b(?:tactile\s+switch(?:es)?|tact\s+switch(?:es)?|push[\s-]button\s+switch(?:es)?|dip\s+switch(?:es)?|slide\s+switch(?:es)?|rocker\s+switch(?:es)?|toggle\s+switch(?:es)?|rotary\s+switch(?:es)?|micro\s+switch(?:es)?|limit\s+switch(?:es)?|reed\s+switch(?:es)?|electromechanical\s+switches?)\b", "Anahtar / Switch (SWT)"),
     # FERRITE BEAD
@@ -579,8 +756,6 @@ COVER_TITLE_PATTERNS: list[tuple[str, str, str]] = [
     ("BUZ", r"\b(?:piezo\s+buzzer|magnetic\s+buzzer|piezo\s+sounder|active\s+buzzer|electromagnetic\s+(?:active\s+)?buzzer|acoustic\s+components?|buzzers?|蜂鸣器)\b", "Buzzer (BUZ)"),
     # BATTERY HOLDER / CLIP
     ("BAH", r"\b(?:battery\s+(?:holder|clip|retainer|contact)|coin\s+cell\s+(?:holder|retainer)|pil\s+(?:yuvası|tutucu|klipsi))\b", "Pil Yuvası (BAH)"),
-    # TRANSFORMER
-    ("TRF", r"\b(?:current\s+transformer|pulse\s+transformer|isolation\s+transformer|flyback\s+transformer|transformers?)\b", "Trafo (TRF)"),
     # AMPLIFIER
     ("AMP", r"\b(?:operational\s+amplifier|op\s+amp|audio\s+power\s+amplifier|instrumentation\s+amplifier)\b", "Amplifikatör (AMP)"),
     # LED
@@ -588,21 +763,218 @@ COVER_TITLE_PATTERNS: list[tuple[str, str, str]] = [
     # DISPLAY
     ("DSP", r"\b(?:(?:seven|7)[\s-]segment\s+displays?|digits?\s+displays?|character\s+lcd|graphic\s+lcd|tft\s+displays?|oled\s+displays?|dotmatrix\s+displays?)\b", "Display (DSP)"),
     # ANTENNA
-    ("ANT", r"\b(?:triple\s+band\s+(?:embedded\s+)?antenna|embedded\s+antenna|chip\s+antenna|pcb\s+antenna|rf\s+antenna|wifi\s+antenna|patch\s+antenna|dipole\s+antenna|antennas?)\b", "Anten (ANT)"),
+    ("ANT", r"\b(?:triple\s+band\s+(?:embedded\s+)?antenna|embedded\s+antenna|chip\s+antenna|pcb\s+antenna|rf\s+antenna|wifi\s+antenna|patch\s+antenna|dipole\s+antenna)\b", "Anten (ANT)"),
     # CONNECTOR
     ("CON", r"\b(?:wire[\s-]to[\s-]board|board[\s-]to[\s-]board|wire[\s-]to[\s-]wire|pin\s+header|terminal\s+block|klemens(?:ler)?|konnekt[öo]r(?:ler)?|receptacles?|(?:(?:smd|pcb|pin|ic|dip|sip)\s+sockets?|socket\s+(?:connectors?|headers?)|soket(?:ler)?)|crimp\s+housing|wafer\s+connector|box\s+header|ffc[/ -]?fpc(?:\s+konnekt[öo]r)?|modular\s+jack|usb\s+(?:microb?|mini|type[- ]c|connector|receptacle)|sim\s+card\s+(?:holder|connector|socket)|memory\s+card\s+connector|microsd\s+connector|d-sub\s+connector)\b", "Konnektör (CON)"),
     # ADAPTER / POWER SUPPLY
     ("ADP", r"\b(?:ac/dc\s+adapter|power\s+adapter|switching\s+power(?:\s+supply)?|switching\s+adapter|电源适配器|开关电源|wall\s+mount\s+adapter|desktop\s+adapter)\b", "Adaptör (ADP)"),
+    # INTERFACE / SENSOR / TRANSCEIVER / WIRELESS MODULE IC
+    ("ICC", r"\b(?:wi-?fi\s*(?:\+|&|/)?\s*bluetooth(?:\s*(?:\+|&|/)?\s*ble)?\s*(?:mcu\s+)?module|transceivers?|interface\s+ic|rs-?485\s+transceiver|rs-?232\s+transceiver|rs-?422\s+transceiver|can\s+transceiver|ethernet\s+controller|wi-?fi\s+module|bluetooth\s+module|sensor\s+ic|digital\s+thermometer|temperature\s+sensor)\b", "Haberleşme/Arayüz/Sensör Entegresi (ICC)"),
+    # MEMORY IC
+    ("ICM", r"\b(?:serial\s+eeprom|flash\s+memory|nor\s+flash|nand\s+flash|sram|fram|eeprom|memory\s+ic)\b", "Bellek Entegresi (ICM)"),
+    # LOGIC IC
+    ("ICL", r"\b(?:bus\s+switch|logic\s+gate|level\s+shifter|level\s+translator|shift\s+register|inverter\s+gate|flip[\s-]flop|multiplexer|demultiplexer|logic\s+ic)\b", "Lojik Entegre (ICL)"),
+    # DRIVER IC
+    ("ICD", r"\b(?:motor\s+driver|gate\s+driver|led\s+driver|display\s+driver|stepper\s+driver|half[\s-]bridge\s+driver)\b", "Sürücü Entegresi (ICD)"),
 ]
 
+_RULEBOOK_PN_CACHE_MAP: dict[int, list[tuple[str, str, str]]] = {}
+_RULEBOOK_PN_CACHE_LOCK = Lock()
+_RULEBOOK_SORT_CACHE_MAP: dict[int, dict[str, list[tuple[float, str, tuple[RuleEntry, ...]]]]] = {}
+_RULEBOOK_SORT_CACHE_LOCK = Lock()
 
-def classify_material_type(text: str, part_number: str = "", filename: str = "") -> tuple[str, float, str]:
-    """Determine component material type from Cover Page Title, PN, and weighted document content."""
-    pn = part_number.strip().upper()
+
+def _evict_rulebook_caches(rb_id: int) -> None:
+    with _RULEBOOK_PN_CACHE_LOCK:
+        _RULEBOOK_PN_CACHE_MAP.pop(rb_id, None)
+    with _RULEBOOK_SORT_CACHE_LOCK:
+        _RULEBOOK_SORT_CACHE_MAP.pop(rb_id, None)
+
+
+def _tr_fold(text: str) -> str:
+    """Turkish-safe casefold (prevents İ -> i + combining dot mismatch)."""
+    return (
+        (text or "")
+        .replace("İ", "i")
+        .replace("I", "i")
+        .replace("ı", "i")
+        .replace("\u0307", "")
+        .casefold()
+    )
+
+
+def _tr_upper(text: str) -> str:
+    """Turkish-safe ASCII-compatible uppercase for MPN normalization."""
+    return (text or "").replace("İ", "I").replace("ı", "I").replace("\u0307", "").upper()
+
+
+def _unwrap_pn_and_brand(part_number: str, rulebook: RuleBook | None = None) -> tuple[str, str]:
+    """Extract clean base MPN and optional inline customer/brand hint from customer-wrapped PNs."""
+    from .providers import extract_inline_brand_hint
+
+    raw = (part_number or "").strip()
+    if not raw:
+        return "", ""
+    base_pn, brand_hint = extract_inline_brand_hint(raw, rulebook=rulebook)
+    return (base_pn or raw).strip(), brand_hint
+
+
+def _get_rulebook_pn_index(rb: RuleBook) -> list[tuple[str, str, str]]:
+    rb_id = id(rb)
+    with _RULEBOOK_PN_CACHE_LOCK:
+        cached = _RULEBOOK_PN_CACHE_MAP.get(rb_id)
+        if cached is not None:
+            return cached
+
+    cache: list[tuple[str, str, str]] = []
+    exclusions = {
+        "STANDART", "STANDARD", "NONE", "SMD", "THT", "DIP", "GENEL", "GENERAL",
+        "RADIAL", "AXIAL", "MALE", "FEMALE", "CONNECTOR", "HEADER", "RESISTOR",
+        "CAPACITOR", "INDUCTOR", "TRANSISTOR", "DIODE", "SWITCH", "RELAY", "CRYSTAL", "BUZZER", "FUSE",
+        "NPN/PNP", "N-P CHANNEL", "NO/NC", "SPDT", "SPST", "DPDT",
+    }
+    # Only index part-number value categories (never passive ohm/farad values or generic attribute types)
+    pn_value_categories = {
+        "DIO", "FET", "TRA", "MCU", "AMP", "ICR", "ICS", "ICC", "ICL", "ICD", "ICM", "ICB",
+        "OPT", "TRI", "SCR",
+    }
+    for e in rb.entries:
+        m_type = (e.material_type or "").strip().upper()
+        if m_type not in pn_value_categories:
+            continue
+        attr_n = (e.attribute_name or "").strip().lower()
+        if "value" not in attr_n:
+            continue
+        desc_raw = (e.value_description or "").strip().rstrip(",").strip()
+        desc_up = _tr_upper(desc_raw)
+        has_alnum_pn = bool(re.search(r"[A-Z]", desc_up) and re.search(r"\d", desc_up))
+        has_numeric_ic_pn = bool(m_type == "ICC" and len(desc_up) >= 6 and re.fullmatch(r"\d[\d\-]{5,}", desc_up))
+        has_alpha_ic_pn = bool(m_type == "ICC" and len(desc_up) >= 5 and re.fullmatch(r"[A-Z][A-Z0-9\-/]{4,}", desc_up) and desc_up not in exclusions)
+        if len(desc_up) >= 3 and desc_up not in exclusions and (has_alnum_pn or has_numeric_ic_pn or has_alpha_ic_pn):
+            cache.append((m_type, desc_up, desc_raw))
+
+    cache.sort(key=lambda x: len(x[1]), reverse=True)
+    with _RULEBOOK_PN_CACHE_LOCK:
+        if rb_id not in _RULEBOOK_PN_CACHE_MAP:
+            weakref.finalize(rb, _evict_rulebook_caches, rb_id)
+        _RULEBOOK_PN_CACHE_MAP[rb_id] = cache
+    return cache
+
+
+def _lookup_pn_in_rulebook(
+    part_number: str,
+    rulebook: RuleBook | None = None,
+    *,
+    exact_only: bool = False,
+) -> tuple[str, str] | None:
+    """Reverse-lookup a part number against DEKA ERP rules.xlsx entries, keyed per RuleBook instance.
+
+    Returns `(material_type, matched_value_description)` if matched, else `None`.
+    """
+    raw_pn = (part_number or "").strip()
+    if len(raw_pn) < 3:
+        return None
+
+    rb = rulebook if rulebook is not None else get_default_rulebook()
+    if rb is None:
+        return None
+    pn_index = _get_rulebook_pn_index(rb)
+
+    from .providers import expand_mpn_parentheses
+
+    unwrapped_pn, _ = _unwrap_pn_and_brand(raw_pn, rb)
+    candidates: list[str] = []
+    for seed in (unwrapped_pn, raw_pn):
+        if not seed:
+            continue
+        for variant in expand_mpn_parentheses(seed):
+            c_up = _tr_upper(variant)
+            if c_up and len(c_up) >= 3 and c_up not in candidates:
+                candidates.append(c_up)
+            # Strip distributor 'REN' prefix on Renesas UPD78F* MPNs (e.g. RENUPD78F0513A -> UPD78F0513A)
+            if c_up.startswith("RENUPD") and c_up[3:] not in candidates:
+                candidates.append(c_up[3:])
+            # Strip Renesas '#' tape/packaging code (e.g. R7FA2E1A93CFL#HA0 -> R7FA2E1A93CFL)
+            if "#" in c_up:
+                base_hash = c_up.split("#", 1)[0].strip()
+                if len(base_hash) >= 5 and base_hash not in candidates:
+                    candidates.append(base_hash)
+
+    # Pass 1: Exact match with query PN or stripped reel/order suffix
+    for pn_clean in candidates:
+        pn_stripped = re.sub(r"[-_]?(?:TR|T|REEL|R|G3|E3|LF|PBF|\+NOPB|NOPB|\+|XX)$", "", pn_clean)
+        pn_stripped = re.sub(r"\(R\)$", "", pn_stripped)
+        pn_stripped = re.sub(r",\d+$", "", pn_stripped)
+        for m_type, desc_up, desc_raw in pn_index:
+            if pn_clean == desc_up or (pn_stripped and pn_stripped == desc_up):
+                return m_type, desc_raw
+            # Match Renesas '#' packaging variants (e.g. R7FA2E1A93CFL#HA0 == R7FA2E1A93CFL#AA0)
+            if "#" in desc_up and pn_clean == desc_up.split("#", 1)[0]:
+                return m_type, desc_raw
+            # Match single-char 'X' wildcard series in rules.xlsx (e.g. NUC029xGE -> NUC029LGE)
+            if "X" in desc_up and len(desc_up) == len(pn_clean) and desc_raw != desc_up and "x" in desc_raw:
+                pat_x = "^" + "".join("[A-Z0-9]" if ch == "x" else re.escape(ch.upper()) for ch in desc_raw) + "$"
+                if re.match(pat_x, pn_clean):
+                    return m_type, desc_raw
+
+    if exact_only:
+        return None
+
+    # Pass 2: Query PN starts with rulebook entry (e.g. BC847BLT1G -> BC847B, LM358DR -> LM358)
+    for pn_clean in candidates:
+        pn_stripped = re.sub(r"[-_]?(?:TR|T|REEL|R|G3|E3|LF|PBF|\+NOPB|NOPB|\+|XX)$", "", pn_clean)
+        pn_stripped = re.sub(r"\(R\)$", "", pn_stripped)
+        pn_stripped = re.sub(r",\d+$", "", pn_stripped)
+        for target in (pn_stripped, pn_clean):
+            if not target:
+                continue
+            for m_type, desc_up, desc_raw in pn_index:
+                if len(desc_up) >= 4 and target.startswith(desc_up):
+                    return m_type, desc_raw
+                if "/" in desc_up:
+                    base_parts = desc_up.split("/")
+                    first = base_parts[0].strip()
+                    if len(first) >= 4 and target.startswith(first):
+                        return m_type, desc_raw
+                    for alt in base_parts[1:]:
+                        alt_clean = re.sub(r"[-_].*$", "", alt.strip())
+                        if alt_clean and len(first) > len(alt_clean):
+                            expanded = first[: len(first) - len(alt_clean)] + alt_clean
+                            if len(expanded) >= 4 and target.startswith(expanded):
+                                return m_type, desc_raw
+
+    # Pass 3: Rulebook entry starts with user entered PN at a non-alphanumeric or suffix boundary
+    for pn_clean in candidates:
+        if len(pn_clean) >= 5:
+            for m_type, desc_up, desc_raw in pn_index:
+                if desc_up.startswith(pn_clean):
+                    rem = desc_up[len(pn_clean) :]
+                    if not rem or rem[0] in ("-", "_", ",", "/", "+", " "):
+                        return m_type, desc_raw
+
+    return None
+
+
+def classify_material_type(
+    text: str,
+    part_number: str = "",
+    filename: str = "",
+    rulebook: RuleBook | None = None,
+) -> tuple[str, float, str]:
+    """Determine component material type from DEKA Exact Rulebook, Cover Title Block, PN, and weighted content."""
+    unwrapped_pn, _ = _unwrap_pn_and_brand(part_number, rulebook=rulebook)
+    pn = _tr_upper(unwrapped_pn or part_number)
+    raw_pn_up = _tr_upper(part_number)
     text_lower = text.casefold()
 
-    # ── 1. COVER PAGE / TITLE BLOCK MATCHING (Highest Authority) ──
-    # Manufacturers prominently declare the component category on Page 1.
+    # ── 0. AUTHORITATIVE EXACT RULEBOOK MATCH (DEKA rules.xlsx exact PN dictionary takes precedence over generic heuristics) ──
+    if part_number and part_number.strip():
+        exact_rb_hit = _lookup_pn_in_rulebook(part_number, rulebook=rulebook, exact_only=True)
+        if exact_rb_hit is not None:
+            hit_type, hit_desc = exact_rb_hit
+            return hit_type, 0.99, f"Part Number DEKA ERP sözlüğündeki kesin ({hit_desc}) kaydı ile eşleşti."
+
+    # ── 1. COVER PAGE / TITLE BLOCK MATCHING ──
     cover_text = ""
     if "--- PAGE 1 ---" in text:
         p1 = text.split("--- PAGE 1 ---", 1)[1]
@@ -611,21 +983,50 @@ def classify_material_type(text: str, part_number: str = "", filename: str = "")
         cover_text = text[:2500]
     cover_lower = cover_text.casefold()
 
-    for mat_code, pat, display_title in COVER_TITLE_PATTERNS:
-        if re.search(pat, cover_lower):
-            return mat_code, 0.99, f"Datasheet kapağındaki ürün başlığından tespit edildi ({display_title})."
+    # Isolate the true Title / Header Block (before Features / Applications / Typical Application sections)
+    header_split = re.split(
+        r"(?:^|\n)\s*(?:features|applications|typical\s+application|ordering\s+information|pin\s+configuration|description)\s*[:\n]",
+        cover_lower,
+        maxsplit=1,
+    )
+    title_block = header_split[0][:600] if header_split else cover_lower[:600]
+
+    # Pick the EARLIEST match in the title block (with tie-breaking preferring specific active/IC/module types over passives)
+    best_cover: tuple[int, int, str, str] | None = None
+    _PASSIVE_SET = {"RES", "CAP", "IND", "CRY", "FER"}
+    for idx_pat, (mat_code, pat, display_title) in enumerate(COVER_TITLE_PATTERNS):
+        m_hdr = re.search(pat, title_block)
+        if m_hdr:
+            # Prefer earliest offset; if near-same line (within 40 chars), prefer non-passive over passive
+            bucket = m_hdr.start() // 40
+            passive_pen = 1 if mat_code in _PASSIVE_SET else 0
+            cand = (bucket, passive_pen, m_hdr.start(), idx_pat)
+            if best_cover is None or cand < best_cover[:4]:
+                best_cover = (bucket, passive_pen, m_hdr.start(), idx_pat, mat_code, display_title)
+
+    if best_cover is not None:
+        return best_cover[4], 0.99, f"Datasheet kapağındaki ürün başlığından tespit edildi ({best_cover[5]})."
 
     # ── 2. HIGH CONFIDENCE PART NUMBER PREFIXES ──
-    # Resistors: Yageo RC/AC, Vishay CRCW, Panasonic ERJ, Walsin WR
-    if re.match(r"^(?:RC|AC)\d{4}[A-Z]{2}-", pn) or re.match(r"^(?:RC\d{4}|CRCW\d{4}|ERJ\d|WR\d{2}|PYU-RC)", pn) or re.search(r"\bMC\s+0\.\d+W\b", text):
+    # Resistors: Yageo RC/AC, Vishay CRCW, Panasonic ERJ, Walsin WR, Royal Ohm 0402/0603/0805/1206
+    if (
+        re.match(r"^(?:RC|AC)\d{4}[A-Z]{2}-", pn)
+        or re.match(
+            r"^(?:RC\d{4}|CRCW\d{4}|ERJ-?\d|WR\d{2}|PYU-RC|(?:0201|0402|0603|0805|1206|1210)(?:W\(S\)|\(S/W\)|[WS])[0-9A-Z][BCDFGJKM])",
+            pn,
+        )
+        or re.search(r"\bMC\s+0\.\d+W\b", text)
+    ):
         return "RES", 0.98, "Part Number standart çip direnç kodlamasına uyuyor."
-    # Capacitors: Samsung CL, Murata GRM/GRT/GCM, Yageo CC, Yageo AC automotive MLCC, Walsin MLCC
+    # Capacitors: Samsung CL, Murata GRM/GRT/GCM, Yageo CC, Yageo AC automotive MLCC, Walsin MLCC, KLS HV, Topmay TMCC, Faratronics C42, Chang KM/KS/LD
     if (
         re.match(r"^CL\d{2}[A-Z]\d{3}", pn)
         or re.match(r"^(?:GRM|GRT|GCM|GRJ|GC3|GMD)\d{2}", pn)
-        or re.match(r"^CC\d{4}", pn)
+        or re.match(r"^CC(?:0201|0402|0603|0805|1206|1210|1812|2220)", pn)
         or re.match(r"^AC\d{4}[A-Z0-9]*(?:BB|BN)\d+", pn)
         or re.match(r"^(?:0201|0402|0603|0805|1206|1210)[A-Z]\d{3}[A-Z]\d{3}", pn)
+        or re.match(r"^(?:L-KLS10-HV|TMCC\d{2}-|C42[PQ]\d{4})", pn)
+        or re.match(r"^(?:KM|KS|LD)(?:0J|1[ACEVHJK]|2[ACDEGW])\d{3}", pn)
     ):
         return "CAP", 0.98, "Part Number standart seramik kapasitör kodlamasına uyuyor."
     inner_pn_m = re.search(r"\(([^)]+)\)", part_number)
@@ -634,16 +1035,30 @@ def classify_material_type(text: str, part_number: str = "", filename: str = "")
     if inner_pn:
         pns_to_check.append(inner_pn)
 
-    # Diodes: M1-M7 surface mount rectifiers, BAT, BZX, etc.
-    dio_prefix_pat = r"^(?:M[1-7]$|M[1-7]-|M[1-7]_|BAT|BZX|1N4148|1N400|1N58|SS\d{2}|MBR|LMBR|SM712|SMAJ|SMBJ|US1|RS1|BZV|PMEG|BAS|P6SMBJ|NSR|NZH|PSR)"
+    # Diodes: M1-M7 surface mount rectifiers, BAT, BZX, MMSZ, ES1*, MB10S, etc.
+    dio_prefix_pat = r"^(?:M[1-7]$|M[1-7]-|M[1-7]_|MB(?:2|4|6|8|10)S|BAT|BZX|MMSZ|1N4148|1N400|1N58|SS\d{2}|MBR|LMBR|SM712|SMAJ|SMBJ|US1|RS1|ES1|BZV|PMEG|BAS|P6SMBJ|NSR|NZH|PSR)"
     for p in pns_to_check:
         if re.match(dio_prefix_pat, p) or (len(p) == 2 and re.match(r"^M[1-7]$", p)):
             return "DIO", 0.98, "Part Number standart diyot serisine uyuyor."
-    # Buzzer
-    buz_prefix_pat = r"^(?:FUET|HNB|FST|CPI-|KPI-|PKLCS|PKMCS|PKM|BPT|KPT|EPT|PT2770|YX|HPT|SMT-0540|CR-HM-013)"
+    # Buzzer (narrow EPT to EPT-\d{2}[A-Z] so transformer PNs like EPT-2642A are not hijacked)
+    buz_prefix_pat = r"^(?:FUET|HNB|FST|CPI-|KPI-|PKLCS|PKMCS|PKM|BPT|KPT|EPT-\d{2}[A-Z]|PT2770|YX|HPT|SMT-0540|CR-HM-013)"
     for p in pns_to_check:
         if re.match(buz_prefix_pat, p):
             return "BUZ", 0.98, "Part Number standart buzzer serisine uyuyor."
+    # LDR (CdS Photoresistor series)
+    for p in pns_to_check:
+        if re.match(r"^GL55\d{2}", p):
+            return "LDR", 0.98, "Part Number standart foto direnç (LDR) serisine uyuyor."
+    # Transformer & Common Mode Choke (DEKA TRF families)
+    trf_prefix_pat = (
+        r"^(?:ACT45B|ACT32P|ACM2012|ACM55V|ACM70V|DLW21|DLW5BT|SRF4530|SRF7038|PLA10|"
+        r"WCB3225|LFU09V|B82793|74423\d|744224|744272|744804|744861|PA2748|CV507100|"
+        r"H1102|H5143|750319|BV\s*201|BV\s*302|BV\s*EI|EI\s*306|EI661001|"
+        r"AC1050|ZMCT123|FWPTEE|ASL09|ASL10|EE13|EE16|EFD25|PQ2020|XCBK|SX-0237|MF04055|19-TRF-NONE)"
+    )
+    for p in pns_to_check:
+        if re.match(trf_prefix_pat, p):
+            return "TRF", 0.98, "Part Number standart trafo / common-mode choke (TRF) serisine uyuyor."
     # Battery Holder / Clip
     if re.match(r"^(?:L-KLS5-(?:SP|CR\d+)|BK-|BH-|BS-|DS109[12]|CR2032|CR2025)", pn):
         return "BAH", 0.98, "Part Number pil yuvası/klipsi serisine uyuyor."
@@ -654,28 +1069,69 @@ def classify_material_type(text: str, part_number: str = "", filename: str = "")
     if re.match(r"^(?:SK03T\d+|CYS\s*1206|20163$)", pn):
         return "ADP", 0.98, "Part Number adaptör kodlamasına uyuyor."
     # MOSFET
-    if re.match(r"^(?:2N7002|BSS138|BSS84|SI23\d{2}|AO34\d{2}|IRF|DMN|DMP)", pn):
+    if re.match(r"^(?:2N7002|BSS138|BSS84|SI23\d{2}|AO34\d{2}|IRF|IRLML|FDN\d|DMN|DMP|STD\d|STP\d|FQP|FQD|NTR\d)", pn):
         return "FET", 0.95, "Part Number MOSFET kodlamasına uyuyor."
     # Transistor (BJT)
-    if re.match(r"^(?:BC84|BC85|BC807|BC817|2N3904|2N3906|MMBT)", pn):
+    if re.match(r"^(?:BC84|BC85|BC807|BC808|BC817|BC54|BC55|BC327|BC337|2N2222|2N3904|2N3906|2N5551|2N5401|MMBT|MJD\d|BD13|BD24|TIP\d)", pn):
         return "TRA", 0.95, "Part Number BJT transistör kodlamasına uyuyor."
     # Voltage Regulator
-    if re.match(r"^(?:LM1117|AMS1117|LM78|LM79|TL431|AP1117|LP29|TPS7)", pn):
+    if re.match(r"^(?:LM1117|AMS1117|LD1117|NCP1117|LM78|MC78|L78|LM79|MC79|L79|TL431|AP1117|LP29|TPS7|MCP170|HT73|HT75|XC6206|MIC52)", pn):
         return "ICR", 0.95, "Part Number regülatör/LDO kodlamasına uyuyor."
     # SMPS IC
-    if re.match(r"^(?:VIPER|LNK|TNY|TOP\d+|FSL|MP\d{4}|LM2596|LM2576)", pn):
+    if re.match(r"^(?:VIPER|LNK|TNY|TOP\d+|FSL|MP\d{4}|LM2596|LM2576|MC34063|UC384|TPS54|TPS6|XL40|XL60|SY8\d|AOZ\d)", pn):
         return "ICS", 0.95, "Part Number SMPS güç entegresi kodlamasına uyuyor."
-    # Microcontroller
-    if re.match(r"^(?:STM32|PIC\d|ATMEGA|ESP32|ATTINY)", pn):
+    # Microcontroller (ESP32/ESP8266 wireless modules belong to ICC in DEKA rules.xlsx)
+    if re.match(
+        r"^(?:STM32|STM8|PIC1\d|PIC2\d|PIC32|DSPIC|ATMEGA|ATTINY|AT89|ATSAM|ATM90|NRF52|MSP430|TMS320|RP2040|LPC\d|CY8C|"
+        r"R5F\d|R7FA|RENUPD78F|UPD78F|NUC\d{3}|MS51|MG51|ML56|M031|M254|M481|ISD94|"
+        r"PY32|HT66|HT68|BS86|A31[GLTF]|EM78P|MIMXRT|S32K|FS32K|S9S12|MC9S12|SAK-TC|EFM8|GL852G|NDP120)",
+        pn,
+    ):
         return "MCU", 0.98, "Part Number mikrodenetleyici kodlamasına uyuyor."
     # Optocoupler
-    if re.match(r"^(?:PC817|EL817|LTV-817|MOC30|6N13|FOD817)", pn):
+    if re.match(r"^(?:PC817|EL817|LTV-?817|MOC30|6N13|FOD817|TLP\d|4N25|4N35|CNY17|H11A)", pn):
         return "OPT", 0.98, "Part Number optokuplör kodlamasına uyuyor."
+    # Op-Amp / Comparator
+    if re.match(r"^(?:LM358|LM324|LM2904|LM2902|LM393|LM339|LM2903|LM2901|TL07[124]|TL08[124]|MCP60|OPA\d|AD8\d|INA\d|OP07|NE5532|LMV3)", pn):
+        return "AMP", 0.96, "Part Number op-amp/komparatör kodlamasına uyuyor."
+    # Logic IC
+    if re.match(r"^(?:74HC|74HCT|74AHC|74LVC|74LS|SN74|CD40|HEF40|MC140|HCF40)", pn):
+        return "ICL", 0.96, "Part Number lojik entegre kodlamasına uyuyor."
+    # Memory IC
+    if re.match(r"^(?:24LC|24AA|24C\d|AT24C|M24C|W25Q|W25X|AT25|SST25|MX25|93LC|93C\d|CAT24)", pn):
+        return "ICM", 0.96, "Part Number bellek (EEPROM/Flash) entegresi kodlamasına uyuyor."
+    # Interface / Communication / Sensor IC
+    if re.match(
+        r"^(?:ST3485|MAX3485|MAX481|MAX483|MAX485|MAX487|MAX488|MAX489|MAX490|MAX491|MAX1487|MAX3232|MAX232|"
+        r"MAX3075|MAX3222|MAX30003|MAX31856|ADM3485|ADM485|ADM2582|ADM101|SP3485|UM3483|"
+        r"SN65HVD|SN75176|TCAN\d|THVD\d|MCP2551|MCP2515|TJA10|TJA14|TLE9251|TLE9351|NCA1044|NCA3176|"
+        r"CP210|CH340|CH334|FT232|CC1101|NRF24|RFM119|RFM69|RFTX01|LLCC68|KG200Z|EC200A|BC660K|EG91[25]|LC76G|"
+        r"A7672|SIM7672|NINA-B1|EFR32|SC696S|CH592F|CYF4455|CY800|STKNX|NCN5110|"
+        r"ESP8266|ESP32|ESP8684|WBR3|WB3S|CBU-IPEX|T1-U-HL|W5500|ENC28J60|LAN87\d{2}|LAN7850|"
+        r"ISO72|ISO77|ISO1640|ISO3080|ISO1042|NSI826|TPT774|TPT75176|TPT3232|TPT481|TSS721|"
+        r"INMP441|CMM-3526|IM68A130|MICD4030|MMICT5848|"
+        r"CAP1298|CAP1206|IQS211|TTP223|PCF8574|PCF85263|PCA95|PCA8565|TCA95|DS1307|BQ32000|BM8563|RX8010|"
+        r"DS18B20|DS18S20|DHT11|DHT22|BMP280|BME280|MPU6050|SHT3\d|SHT4\d|SHTC3|HDC1080|HDC2010|"
+        r"TMP112|TMP101|TMP302|TMP390|LM75|PCT2075|STS4L|ADXL1004|LIS2DH|LIS2DW|LSM6DS|ASM330|KX134|MC3630|MC3479|"
+        r"VL53L|LTR-30[38]|TCUT1300|MS5611|LPS22HB|ABPMANN|HAL1503|A1203|MLX90395|DRV5032|"
+        r"ACS724|ACS725|ACS780|TMCS1100|PN5180|AD4112|AD5412|AD7799|ADS7953|ADS7138|AD5700|LT4356|TA100|HS8836|USB2514|USB2422|SSD1963|MS1022)",
+        pn,
+    ):
+        return "ICC", 0.96, "Part Number haberleşme/arayüz/sensör entegresi kodlamasına uyuyor."
+    # Audio / Motor / LED Driver IC
+    if re.match(r"^(?:ULN2003|ULN2803|L293|L298|DRV88|TMC22|TM1637|TM1638|MAX7219|HT1621|PAM8403|LM386|TDA\d|AIP\d)", pn):
+        return "ICD", 0.96, "Part Number sürücü/ses entegresi kodlamasına uyuyor."
+    # Triac
+    if re.match(r"^(?:BTA\d{2}|BTB\d{2}|BT13[46789]|MAC97|Z010|T\d{4}H)", pn):
+        return "TRI", 0.96, "Part Number triyak kodlamasına uyuyor."
+    # Thyristor / SCR
+    if re.match(r"^(?:TYN\d{3}|BT151|BT152|MCR100|C106|S\d{3,4}R)", pn):
+        return "SCR", 0.96, "Part Number tristör (SCR) kodlamasına uyuyor."
     # Relay
-    if re.match(r"^(?:HF\d|G5Q|SRD|G2R)", pn):
+    if re.match(r"^(?:HF\d|G5Q|SRD|G2R|RT\d{5}|G6K|OMRON)", pn):
         return "REL", 0.95, "Part Number röle kodlamasına uyuyor."
     # Connector
-    con_prefix_pat = r"^(?:22-01|0022|2695|5557|JST-|PH-|XH-|VH-|MOLEX|200G|254G|200W|254W|200H|254H|200D|254D|\d{3}[A-Z]\d?-\d{2}|TLB-\d+|DG\d+.*|L-KLS\d*|DS10\d{2}|CON-MFMP|2060-\d+|89898-\d+|502250|504754|2566-[A-Z0-9]+|FH\d+[A-Z]?-\d+|FFC\d+[A-Z0-9-]+|SFV\d+R|CR-HM-004|FPC-\d+|62684-\d+|6871\d+|0?54132|0?54104|505110|10131758|6861\d+|0?52207|52207-\d+|F3311|IMSA-10112|690367|0?53309|HM0064|0?43743|610004|CLP-\d+)"
+    con_prefix_pat = r"^(?:22-01|22-23|22-05|0022|2317-\d{2}SL|2695|5557|5566|5569|39-?28|39-?29|39-?30|0?3928|0?3929|0?3930|0?90325|0?90814|0?90327|502352|0?47553|0?47388|0?47334|105168|105020|JST-|PH-|XH-|VH-|PHR-\d+|XHR-\d+|VHR-\d+|ZHR-\d+|GHR-\d+|PAP-\d+|XAP-\d+|B\d{1,2}B-|S\d{1,2}B-|BM\d{2}B-|SM\d{2}B-|MOLEX|200G|254G|200W|254W|200H|254H|200D|254D|\d{3}[A-Z]\d?-\d{2}|TLB-\d+|DG\d+.*|L-KLS(?!10-HV)\d*|DS10\d{2}|CON-MFMP|2060-\d+|89898-\d+|502250|504754|2566-[A-Z0-9]+|FH\d+[A-Z]?-\d+|FFC\d+[A-Z0-9-]+|SFV\d+R|CR-HM-004|FPC-\d+|62684-\d+|6871\d+|0?54132|0?54104|505110|10131758|6861\d+|0?52207|52207-\d+|F3311|IMSA-10112|690367|0?53309|HM0064|0?43743|610004|CLP-\d+)"
     for p in pns_to_check:
         if re.match(con_prefix_pat, p):
             return "CON", 0.98, "Part Number standart konnektör/klemens serisine uyuyor."
@@ -708,14 +1164,29 @@ def classify_material_type(text: str, part_number: str = "", filename: str = "")
     if re.match(r"^(?:MAF\d{4,6}|EMF\d{4}|FXP\d|WISP\d)", pn, re.I):
         return "ANT", 0.98, "Part Number standart anten serisine uyuyor."
 
+    # Universal MPN Decoder (Capacitors, Resistors, Inductors, ICs, Relays, Protection)
+    from .mpn_decoder import decode_universal_mpn
+    for p in pns_to_check:
+        u_dec = decode_universal_mpn(p)
+        if u_dec and u_dec.get("material_type"):
+            return u_dec["material_type"], 0.98, f"Part Number evrensel kod çözümünden ({u_dec['material_type']}) olarak tespit edildi."
+
+    # DEKA ERP Rulebook (rules.xlsx) Value Reverse-Lookup
+    for p in pns_to_check:
+        rb_hit = _lookup_pn_in_rulebook(p, rulebook=rulebook)
+        if rb_hit is not None:
+            hit_type, hit_desc = rb_hit
+            return hit_type, 0.97, f"Part Number DEKA ERP sözlüğündeki ({hit_desc}) kaydı ile eşleşti."
+
     # ── 3. WEIGHTED TEXT KEYWORD SCORING (Cover: 4x weight, Rest: 1x weight) ──
     scores: dict[str, float] = {
         "RES": 0.0, "CAP": 0.0, "DIO": 0.0, "FET": 0.0, "TRA": 0.0,
         "IND": 0.0, "ICR": 0.0, "ICS": 0.0, "MCU": 0.0, "OPT": 0.0,
         "LED": 0.0, "CON": 0.0, "REL": 0.0, "FUS": 0.0, "VAR": 0.0,
         "TER": 0.0, "CRY": 0.0, "SWT": 0.0, "FER": 0.0, "POT": 0.0,
-        "BUZ": 0.0, "TRF": 0.0, "TRI": 0.0, "SCR": 0.0, "AMP": 0.0,
+        "BUZ": 0.0, "TRF": 0.0, "LDR": 0.0, "TRI": 0.0, "SCR": 0.0, "AMP": 0.0,
         "FLT": 0.0, "ANT": 0.0, "BAH": 0.0, "DSP": 0.0, "ADP": 0.0,
+        "ICL": 0.0, "ICM": 0.0, "ICC": 0.0, "ICD": 0.0, "ICB": 0.0,
     }
 
     def _score(cat: str, pattern: str, pts: float):
@@ -837,8 +1308,10 @@ def classify_material_type(text: str, part_number: str = "", filename: str = "")
     # Battery Holder / Clip
     _score("BAH", r"\b(?:battery\s+(?:holder|clip|retainer|contact)|coin\s+cell\s+(?:holder|retainer)|pil\s+(?:yuvası|tutucu|klipsi))\b", 18.0)
 
-    # Transformer
-    _score("TRF", r"\b(?:transformers?|turns\s+ratio|primary\s+inductance|flyback\s+transformer|pulse\s+transformer|isolation\s+transformer)\b", 15.0)
+    # Transformer & Common Mode Choke
+    _score("TRF", r"\b(?:transformers?|turns\s+ratio|primary\s+inductance|flyback\s+transformer|pulse\s+transformer|isolation\s+transformer|smps\s+transformer|standard\s+transformer|power\s+transformer|current\s+sense\s+transformer|common\s+mode\s+choke|choke\s+comm[eo]n\s+mode|2\s*line\s+common\s+mode|trf\s*-\s*none)\b", 15.0)
+    # LDR (Photoresistor)
+    _score("LDR", r"\b(?:photoresistors?|light\s+dependent\s+resistors?|cds\s+photocells?|ldr)\b", 18.0)
 
     # Amplifier
     _score("AMP", r"\b(?:operational\s+amplifier|op\s+amp|gain\s+bandwidth|slew\s+rate)\b", 15.0)
@@ -896,17 +1369,46 @@ def classify_material_type(text: str, part_number: str = "", filename: str = "")
     return "BİLİNMİYOR", 0.0, "Malzeme tipi kesin belirlenemedi."
 
 
-def decode_manufacturer_pn(part_number: str) -> dict[str, Any]:
+def decode_manufacturer_pn(part_number: str, rulebook: RuleBook | None = None) -> dict[str, Any]:
     """Decode technical properties directly from well-known manufacturer part numbers."""
-    pn = part_number.strip().upper()
+    from .mpn_decoder import decode_universal_mpn, resolve_ic_package_and_mounting
+    from .providers import extract_icc_type_interface
+
+    raw_pn = (part_number or "").strip()
+    inner_pn_clean, inline_brand = _unwrap_pn_and_brand(raw_pn, rulebook=rulebook)
+    pn = _tr_upper(inner_pn_clean or raw_pn)
     specs: dict[str, Any] = {}
+
+    def _finalize(s: dict[str, Any]) -> dict[str, Any]:
+        if inline_brand:
+            s["manufacturer"] = inline_brand
+            c_code = _resolve_manufacturer_code(inline_brand, rulebook)
+            if c_code:
+                s["manufacturer_code"] = c_code
+        return s
+
+    # 0. Check Universal Multi-Category Electronics MPN Decoder
+    u_specs = decode_universal_mpn(pn)
+    if u_specs and u_specs.get("material_type"):
+        # If DEKA's own rulebook classifies this exact PN as ICC (e.g. W25Q32JVSNIM, INA214AIDCKR, 74AHCT1G125GW-Q100),
+        # keep ICC value_pn and do not force a wrong non-ICC material_type.
+        exact_rb = _lookup_pn_in_rulebook(pn, rulebook=rulebook, exact_only=True)
+        specs.update(u_specs)
+        if exact_rb is not None:
+            specs["material_type"] = exact_rb[0]
+            specs["value_pn"] = exact_rb[1]
+            if exact_rb[0] == "ICC" and "type_interface" not in specs:
+                ti_u = extract_icc_type_interface(part_number=pn, rulebook=rulebook)
+                if ti_u:
+                    specs["type_interface"] = ti_u
+        return _finalize(specs)
 
     # 1. Samsung MLCC: e.g. CL21B104KBCNNNC, CL05B104KO5VPND
     samsung_match = re.match(r"^CL(\d{2})([A-Z])(\d{3})([A-Z])([A-Z0-9])", pn)
     if samsung_match:
         size_code, dielec_code, cap_code, tol_code, volt_code = samsung_match.groups()
         size_map = {"03": "0201", "05": "0402", "10": "0603", "21": "0805", "31": "1206", "32": "1210"}
-        dielec_map = {"A": "C0G", "B": "X7R", "X": "X5R", "F": "Y5V", "S": "X7S"}
+        dielec_map = {"C": "C0G", "A": "X5R", "B": "X7R", "X": "X6S", "F": "Y5V", "S": "X7S"}
         tol_map = {"F": "1%", "G": "2%", "J": "5%", "K": "10%", "M": "20%", "C": "±0.25pF", "D": "±0.5pF"}
         volt_map = {"R": "4V", "Q": "6.3V", "P": "10V", "O": "16V", "A": "25V", "L": "35V", "B": "50V", "E": "100V", "G": "500V", "5": "16V"}
 
@@ -915,8 +1417,12 @@ def decode_manufacturer_pn(part_number: str) -> dict[str, Any]:
         if size_code in size_map:
             specs["package"] = size_map[size_code]
         if dielec_code in dielec_map:
-            specs["special_def"] = dielec_map[dielec_code]
-            specs["temperature"] = "-55°C~+125°C" if dielec_map[dielec_code] in ("X7R", "C0G", "X7S") else "-55°C~+85°C"
+            d_val = dielec_map[dielec_code]
+            specs["special_def"] = d_val
+            specs["temperature"] = (
+                "-55°C~+125°C" if d_val in ("X7R", "C0G", "X7S")
+                else ("-55°C~+105°C" if d_val == "X6S" else "-55°C~+85°C")
+            )
         if tol_code in tol_map:
             specs["tolerance"] = tol_map[tol_code]
         if volt_code in volt_map:
@@ -1148,8 +1654,10 @@ def decode_manufacturer_pn(part_number: str) -> dict[str, Any]:
         specs["special_def"] = "General"
         return specs
 
-    # 5. Royal Ohm Chip Resistor: e.g. 0805W8F1001T5E, 0603WAF1002T5E, 0603(S/W)AJ0221T5E, 1206W4F1001T5E
-    clean_royal_pn = re.sub(r"\(S/W\)", "W", pn)
+    # 5. Royal Ohm Chip Resistor: e.g. 0805W8F1001T5E, 0603WAF1002T5E, 0805W(S)8J0225T5E, 0805(S/W)8F3301T(5/D)E
+    clean_royal_pn = re.sub(r"\(([A-Z0-9]+)(?:/[A-Z0-9]+)+\)", r"\1", pn)
+    clean_royal_pn = re.sub(r"(?<=[A-Z])\(([A-Z])\)", "", clean_royal_pn)
+    clean_royal_pn = re.sub(r"\(([A-Z0-9]+)\)", r"\1", clean_royal_pn)
     royal_match = re.match(r"^(\d{4})([A-Z0-9]{2})([A-Z])([0-9A-Z]{4})([A-Z0-9]+)?$", clean_royal_pn)
     if royal_match and any(pkg in royal_match.group(1) for pkg in ("0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512")):
         pkg, watt_code, tol_code, val_code, _ = royal_match.groups()
@@ -1184,7 +1692,7 @@ def decode_manufacturer_pn(part_number: str) -> dict[str, Any]:
         return specs
 
     # 6. TTAF Connectors: e.g. 200G1-04R, 254G1-04R, 200W-04, 254H-04, 200D1-04
-    ttaf_m = re.match(r"^(?:TTAF[-_])?(\d{3})([A-Z0-9]+)-(\d{2})([A-Z0-9]*)$", pn)
+    ttaf_m = re.match(r"^(?:TTAF[-_])?(100|125|127|150|200|250|254|300|381|396|420|500|508)([A-Z][A-Z0-9]*)-(\d{2})([A-Z0-9]*)$", pn)
     if ttaf_m:
         p_code, s_code, pin_code, ang_code = ttaf_m.groups()
         pitch_map = {
@@ -1217,6 +1725,18 @@ def decode_manufacturer_pn(part_number: str) -> dict[str, Any]:
             specs["angle"] = "90°(Yatık)"
         else:
             specs["angle"] = "180°(Dik)"
+        return specs
+
+    # 6b. TTAF Locking Connectors: e.g. 2317-03SL -> TH Wire to Board Kilitli Konnektör, Erkek, 2.5mm, 3 pin, 180°(Dik), Ttaf
+    ttaf_sl = re.match(r"^2317-(\d{2})SL$", pn)
+    if ttaf_sl:
+        specs["manufacturer"] = "Ttaf"
+        specs["mounting"] = "TH"
+        specs["type_connector"] = "Wire to Board Kilitli Konnektör"
+        specs["pin_type"] = "Erkek"
+        specs["pitch"] = "2.5mm"
+        specs["pin_number"] = f"{int(ttaf_sl.group(1))} pin"
+        specs["angle"] = "180°(Dik)"
         return specs
 
     # 7. Molex Connectors: e.g. 22-01-2045, 22-23-2041, 22-05-2041
@@ -1734,7 +2254,7 @@ def decode_manufacturer_pn(part_number: str) -> dict[str, Any]:
             specs["manufacturer_code"] = "L0"
             specs["value_diode"] = "LMBR0520T1G" if cur_code == "05" and volt_code == "20" else pn
             specs["package"] = "SOD-123"
-        elif "-HT" in pn or "HOTTECH" in pn:
+        elif "-HT" in _tr_upper(raw_pn) or "HOTTECH" in _tr_upper(raw_pn) or inline_brand.lower() == "hottech":
             specs["manufacturer"] = "Hottech"
             specs["manufacturer_code"] = "HO"
             specs["value_diode"] = "MBR0520" if cur_code == "05" and volt_code == "20" else pn
@@ -2137,16 +2657,394 @@ def decode_manufacturer_pn(part_number: str) -> dict[str, Any]:
         specs["special_def"] = "Battery Contact Clip Multiple (AAA, A23, N)"
         return specs
 
-    return specs
+    # 20. General Discrete Semiconductors, Regulators, MCUs, Op-Amps & ICs
+    rb_hit = _lookup_pn_in_rulebook(pn, rulebook=rulebook)
+    rb_mat = rb_hit[0] if rb_hit else None
+    rb_val = rb_hit[1] if rb_hit else pn
+
+    # 20a. Common Diodes (1N4148*, 1N400*, BZX84*, BAT54*, SMBJ*, SMAJ*, US1*, RS1*, ES1*, LL4148*)
+    if re.match(r"^(?:1N4148|LL4148|BAS16|BAV99|BAV70|BAW56)", pn):
+        specs["mounting"] = "TH" if pn in ("1N4148", "1N4148-TAP") else "SMD"
+        if "WS" in pn or "WT" in pn:
+            specs["package"] = "SOD-323" if "WS" in pn else "SOD-523"
+        elif "W" in pn:
+            specs["package"] = "SOD-123"
+        elif pn.startswith("LL4148"):
+            specs["package"] = "MiniMELF"
+        elif pn.startswith(("BAS16", "BAV99", "BAV70", "BAW56")):
+            specs["package"] = "SOT-23"
+        else:
+            specs["package"] = "DO-35" if specs["mounting"] == "TH" else "SOD-123"
+        specs["type_diode"] = "Fast Switching"
+        specs["value_diode"] = rb_val if rb_mat == "DIO" else pn
+        specs["voltage"] = "100V"
+        specs["current"] = "150mA"
+        specs["manufacturer"] = "Diodes" if ("-7" in pn or "W" in pn) else "Nexperia"
+        return specs
+
+    if re.match(r"^(?:BZX84|BZV55|MMSZ|MMBZ|ZMM|1N47\d{2})", pn):
+        specs["mounting"] = "TH" if pn.startswith("1N47") else "SMD"
+        is_mmsz = pn.startswith("MMSZ")
+        if pn.startswith("BZX84"):
+            specs["package"] = "SOT-23"
+            specs["manufacturer"] = "Nexperia"
+        elif pn.startswith(("BZV55", "ZMM")):
+            specs["package"] = "MiniMELF"
+            specs["manufacturer"] = "Nexperia"
+        elif is_mmsz:
+            specs["package"] = "SOD-123"
+            if "-HE3" in pn:
+                specs["manufacturer"] = "Vishay"
+                specs["special_def"] = "Automotive AEC-Q101"
+            else:
+                specs["manufacturer"] = "ON Semiconductor"
+            specs["wattage"] = "500mW"
+        else:
+            specs["package"] = "DO-41" if specs["mounting"] == "TH" else "SOT-23"
+            specs["manufacturer"] = "Vishay"
+        specs["type_diode"] = "Zener"
+        specs["value_diode"] = rb_val if rb_mat == "DIO" else pn
+        vz_m = re.search(r"(\d+)V(\d+)", pn)
+        mmsz_v_map = {
+            "4688": "4.7V", "4689": "5.1V", "4690": "5.6V", "4691": "6.2V",
+            "4692": "6.8V", "4697": "10V", "4699": "12V", "4702": "15V",
+            "5226": "3.3V", "5231": "5.1V", "5232": "5.6V", "5242": "12V",
+        }
+        m_mmsz_code = re.match(r"^MMSZ(\d{4})", pn)
+        if m_mmsz_code and m_mmsz_code.group(1) in mmsz_v_map:
+            specs["voltage"] = mmsz_v_map[m_mmsz_code.group(1)]
+        elif vz_m:
+            specs["voltage"] = f"{vz_m.group(1)}.{vz_m.group(2)}V"
+        else:
+            vz_m2 = re.search(r"[BC](\d{1,2})\b", pn)
+            specs["voltage"] = f"{vz_m2.group(1)}V" if vz_m2 else "5.1V"
+        if not is_mmsz:
+            specs["current"] = "250mA"
+        return specs
+
+    if re.match(r"^(?:BAT54|BAT42|BAT43|BAT85|RB\d{3}|PMEG\d+|MBR\d+|1N581[789]|1N582[012])", pn):
+        specs["mounting"] = "TH" if re.match(r"^(?:1N58|BAT4[23]|BAT85)$", pn) else "SMD"
+        if pn.startswith("BAT54"):
+            specs["package"] = "SOT-23"
+            specs["voltage"] = "30V"
+            specs["current"] = "200mA"
+            specs["manufacturer"] = "Nexperia"
+        elif pn.startswith("PMEG"):
+            specs["package"] = "SOD-123" if "10" in pn or "20" in pn else "SOD-323"
+            specs["voltage"] = "40V"
+            specs["current"] = "1A"
+            specs["manufacturer"] = "Nexperia"
+        else:
+            specs["package"] = "DO-41" if specs["mounting"] == "TH" else "SMA"
+            specs["voltage"] = "40V"
+            specs["current"] = "1A"
+            specs["manufacturer"] = "ON Semiconductor"
+        specs["type_diode"] = "Schottky"
+        specs["value_diode"] = rb_val if rb_mat == "DIO" else pn
+        return specs
+
+    if re.match(r"^(?:SMBJ|SMAJ|SMCJ|P6KE|1\.5KE|P6SMBJ|SM712|PESD)", pn):
+        specs["mounting"] = "TH" if pn.startswith(("P6KE", "1.5KE")) else "SMD"
+        if pn.startswith("SMAJ"):
+            specs["package"] = "SMA"
+        elif pn.startswith(("SMBJ", "P6SMBJ")):
+            specs["package"] = "SMB"
+        elif pn.startswith("SMCJ"):
+            specs["package"] = "SMC"
+        elif pn.startswith(("SM712", "PESD")):
+            specs["package"] = "SOT-23"
+        else:
+            specs["package"] = "DO-15"
+        specs["type_diode"] = "Tvs"
+        specs["value_diode"] = rb_val if rb_mat == "DIO" else pn
+        tv_m = re.search(r"(?:SMBJ|SMAJ|SMCJ|P6KE|P6SMBJ)(\d+(?:\.\d+)?)", pn)
+        specs["voltage"] = f"{tv_m.group(1)}V" if tv_m else "24V"
+        specs["current"] = "1A"
+        specs["manufacturer"] = "Littelfuse" if not pn.startswith("PESD") else "Nexperia"
+        return specs
+
+    m_br_dio = re.match(r"^MB(2|4|6|8|10)S(?:[-_].*)?$", pn)
+    if m_br_dio:
+        v_num = int(m_br_dio.group(1)) * 100
+        specs["mounting"] = "SMD"
+        specs["package"] = "4-SMD"
+        specs["type_diode"] = "Bridge"
+        specs["value_diode"] = rb_val if rb_mat == "DIO" else f"MB{m_br_dio.group(1)}S"
+        specs["voltage"] = f"{v_num}V"
+        specs["current"] = "5uA"
+        specs["manufacturer"] = "Hottech" if "-HT" in pn else "MDD"
+        return specs
+
+    if re.match(r"^(?:US1[A-Z]|RS1[A-Z]|ES1[A-Z]|1N400[1-7]|S1[A-Z]|M[1-7]\b)", pn):
+        base_dio = re.sub(r"-HT$", "", pn)
+        specs["mounting"] = "TH" if base_dio.startswith("1N400") else "SMD"
+        specs["package"] = "DO-41" if specs["mounting"] == "TH" else "SMA"
+        specs["type_diode"] = "Standard" if "-HT" in pn else ("Fast Switching" if base_dio.startswith(("US1", "RS1", "ES1")) else "Standard")
+        specs["value_diode"] = rb_val if rb_mat == "DIO" else base_dio
+        dio_let_v = {"A": "50V", "B": "100V", "C": "150V", "D": "200V", "E": "300V", "G": "400V", "J": "600V", "K": "800V", "M": "1000V"}
+        m_v_let = re.match(r"^(?:US1|RS1|ES1|S1)([A-Z])", base_dio)
+        if m_v_let and m_v_let.group(1) in dio_let_v:
+            specs["voltage"] = dio_let_v[m_v_let.group(1)]
+        else:
+            specs["voltage"] = "1000V" if base_dio.endswith(("M", "7", "J")) else "400V"
+        specs["current"] = "1A"
+        if "-HT" in pn:
+            specs["manufacturer"] = "Hottech"
+        else:
+            specs["manufacturer"] = "Vishay" if base_dio.startswith(("US1", "RS1", "ES1")) else "Diotec"
+        return specs
+
+    # 20b. BJT Transistors (BC84*, BC85*, BC817*, BC807*, MMBT*, 2N3904*, 2N3906*, 2N2222*, MJD*)
+    if re.match(r"^(?:BC84[6789]|BC85[6789]|BC81[78]|BC80[78]|MMBT\d+|2N390[46]|2N2222|2N5551|2N5401|BC54[6789]|BC55[6789]|BC337|BC327|MJD\d+)", pn):
+        is_pnp = bool(re.match(r"^(?:BC85|BC80|BC55|BC327|2N3906|MMBT3906|2N5401|MMBT5401|2N2907|MMBT2907|MJD32|MJD42|MJD127)", pn))
+        specs["tra_type"] = "PNP" if is_pnp else "NPN"
+        specs["value_tra"] = rb_val if rb_mat == "TRA" else pn
+        if pn.startswith(("BC54", "BC55", "BC337", "BC327", "2N3904", "2N3906", "2N2222", "2N5551", "2N5401")):
+            specs["mounting"] = "TH"
+            specs["package"] = "TO-92"
+        elif pn.startswith("MJD"):
+            specs["mounting"] = "SMD"
+            specs["package"] = "TO-252"
+        elif pn.endswith("W") or "DW" in pn:
+            specs["mounting"] = "SMD"
+            specs["package"] = "SOT-323" if pn.endswith("W") else "SOT-363"
+        else:
+            specs["mounting"] = "SMD"
+            specs["package"] = "SOT-23"
+        specs["manufacturer"] = "ON Semiconductor" if ("LT1G" in pn or "T1G" in pn or pn.startswith(("MMBT", "MJD"))) else "Nexperia"
+        return specs
+
+    # 20c. MOSFETs (2N7002*, BSS138*, BSS84*, SI23*, AO34*, IRLML*, FDN*, DMN*, DMP*, IRF*, STD*, STP*)
+    if re.match(r"^(?:2N7002|BSS138|BSS84|SI23\d{2}|AO34\d{2}|IRLML\d{4}|FDN\d{3}|DMN\d+|DMP\d+|IRF\d+|IRFZ\d+|FQP\d+|STD\d+|STP\d+)", pn):
+        is_pch = bool(re.match(r"^(?:BSS84|DMP|IRF9|IRF49|FQP27P|FQP47P)", pn)) or (
+            pn.startswith("SI23") and pn[4:6] in ("01", "05", "07", "09", "15", "19", "23", "33")
+        ) or (
+            pn.startswith("AO34") and pn[4:6] in ("01", "07", "09", "13", "15")
+        ) or (
+            pn.startswith("IRLML") and pn[5:7] in ("64", "22", "52", "93")
+        ) or (
+            pn.startswith("FDN") and "P" in pn[5:]
+        )
+        specs["fet_channel"] = "P Channel" if is_pch else "N Channel"
+        specs["value_fet"] = rb_val if rb_mat == "FET" else pn
+        if pn.startswith(("IRF", "FQP", "STP")) and not pn.startswith("IRLML"):
+            specs["mounting"] = "TH"
+            specs["package"] = "TO-220"
+        elif pn.startswith("STD"):
+            specs["mounting"] = "SMD"
+            specs["package"] = "TO-252"
+        else:
+            specs["mounting"] = "SMD"
+            specs["package"] = "SOT-23"
+        if pn.startswith(("IRLML", "IRF")):
+            specs["manufacturer"] = "Infineon"
+        elif pn.startswith(("DMN", "DMP")):
+            specs["manufacturer"] = "Diodes"
+        elif pn.startswith("SI23"):
+            specs["manufacturer"] = "Vishay"
+        elif pn.startswith("AO34"):
+            specs["manufacturer"] = "Alpha & Omega"
+        elif pn.startswith("FDN"):
+            specs["manufacturer"] = "ON Semiconductor"
+        elif pn.startswith(("STD", "STP")):
+            specs["manufacturer"] = "ST"
+        else:
+            specs["manufacturer"] = "Nexperia"
+        return specs
+
+    # 20d. Voltage Regulators (AMS1117*, LM1117*, LD1117*, MC78*, LM78*, L78*, L78L*, TL431*, MCP170*, HT73*, HT75*)
+    if re.match(r"^(?:AMS1117|LM1117|LD1117|NCP1117|MC78L?\d{2}|LM78L?\d{2}|L78L?\d{2}|TL431|MCP170\d|HT73\d{2}|HT75\d{2})", pn):
+        specs["mounting"] = "SMD"
+        if "1117" in pn:
+            specs["package"] = "SOT-223"
+            specs["type_regulator"] = "Linear Regulator"
+            v_m = re.search(r"[-_.](\d\.\d|\d{2})\b", pn)
+            if v_m:
+                v_s = v_m.group(1)
+                specs["regulator_voltage"] = f"{v_s}V" if "." in v_s else (f"{v_s[0]}.{v_s[1]}V" if v_s in ("12", "15", "18", "25", "28", "33") else f"{int(v_s)}V")
+            else:
+                specs["regulator_voltage"] = "3.3V"
+            specs["regulator_current"] = "1A"
+            specs["manufacturer"] = "AMS" if pn.startswith("AMS") else ("ST" if pn.startswith("LD") else ("ON Semiconductor" if pn.startswith("NCP") else "TI"))
+        elif pn.startswith("TL431"):
+            specs["package"] = "SOT-23"
+            specs["type_regulator"] = "Voltage Reference"
+            specs["regulator_voltage"] = "2.5V"
+            specs["regulator_current"] = "100mA"
+            specs["manufacturer"] = "TI"
+        elif pn.startswith(("HT73", "HT75", "MCP170")):
+            specs["package"] = "SOT-89" if pn.startswith("HT7") else "SOT-23"
+            specs["type_regulator"] = "Linear Regulator"
+            v_m = re.search(r"(?:HT7[35]|MCP170\d[-_]?)(\d{2})", pn)
+            if v_m:
+                vc = v_m.group(1)
+                specs["regulator_voltage"] = f"{vc[0]}.{vc[1]}V" if vc in ("18", "25", "30", "33", "36", "50") and vc != "50" else ("5V" if vc == "50" else f"{int(vc)}V")
+            else:
+                specs["regulator_voltage"] = "3.3V"
+            specs["regulator_current"] = "250mA"
+            specs["manufacturer"] = "Holtek" if pn.startswith("HT") else "Microchip"
+        else:
+            # 7805 / 7812 / 78L05 series
+            if "D2T" in pn or "S" in pn[6:]:
+                specs["package"] = "TO-263"
+            elif "BD" in pn or "DT" in pn or "CDT" in pn:
+                specs["package"] = "TO-252"
+            elif "78L" in pn:
+                specs["package"] = "SOIC-8" if ("D" in pn[6:] or "M" in pn[6:]) else "TO-92"
+                if specs["package"] == "TO-92":
+                    specs["mounting"] = "TH"
+            else:
+                specs["package"] = "TO-220"
+                specs["mounting"] = "TH"
+            specs["type_regulator"] = "Linear Regulator"
+            v_m = re.search(r"78[L0-9]*?(\d{2})", pn)
+            specs["regulator_voltage"] = f"{int(v_m.group(1))}V" if v_m else "5V"
+            specs["regulator_current"] = "100mA" if "78L" in pn else "1A"
+            specs["manufacturer"] = "ON Semiconductor" if pn.startswith("MC") else ("ST" if pn.startswith("L78") else "TI")
+        specs["value_pn"] = rb_val if rb_mat in ("ICR", "ICS") else pn
+        return specs
+
+    # 20e. Microcontrollers (STM32*, PIC*, ATMEGA*, ATTINY*, ESP32*)
+    if re.match(r"^(?:STM32|STM8|PIC1\d|PIC2\d|PIC32|ATMEGA|ATTINY|ESP32)", pn) and rb_mat != "ICC":
+        specs["mounting"] = "SMD"
+        specs["value_pn"] = rb_val if rb_mat == "MCU" else pn
+        if pn.startswith("STM32"):
+            specs["manufacturer"] = "ST"
+            pin_map = {"F": "20", "G": "28", "K": "32", "T": "36", "C": "48", "R": "64", "V": "100", "Z": "144", "I": "176", "X": "265"}
+            m_stm = re.match(r"^STM32[A-Z]\d{3}([FGKTCRVZIX])[0-9A-Z]([THUY])", pn)
+            if m_stm:
+                p_cnt = pin_map.get(m_stm.group(1), "")
+                pkg_let = m_stm.group(2)
+                if p_cnt:
+                    if pkg_let == "U":
+                        specs["package"] = f"UFQFPN-{p_cnt}"
+                    elif pkg_let == "H" and m_stm.group(1) == "X":
+                        specs["package"] = f"TFBGA-{p_cnt}"
+                    elif pkg_let == "T":
+                        specs["package"] = f"LQFP-{p_cnt}"
+        elif pn.startswith("STM8"):
+            specs["manufacturer"] = "ST"
+            specs["package"] = "TSSOP-20" if "F3P" in pn or "23P" in pn else "LQFP-32"
+        elif pn.startswith("PIC"):
+            specs["manufacturer"] = "Microchip"
+            if re.search(r"/SP\b", pn):
+                specs["mounting"] = "TH"
+                specs["package"] = "DIP-28"
+            elif re.search(r"/P\b", pn):
+                specs["mounting"] = "TH"
+                specs["package"] = "DIP-8" if pn.startswith("PIC12") else ("DIP-14" if any(k in pn for k in ("505", "676", "1503")) else "DIP")
+            elif re.search(r"/OT\b", pn):
+                specs["package"] = "SOT-23"
+            elif re.search(r"/SN", pn):
+                specs["package"] = "SOIC-8"
+            elif re.search(r"/SL\b", pn):
+                specs["package"] = "SOIC-14"
+            elif re.search(r"/PH\b", pn):
+                specs["package"] = "TQFP-144"
+        elif pn.startswith(("ATMEGA", "ATTINY")):
+            specs["manufacturer"] = "Microchip"
+            if "-PU" in pn:
+                specs["mounting"] = "TH"
+                specs["package"] = "DIP"
+            elif "-AU" in pn:
+                specs["package"] = "TQFP-32"
+            elif "-SSU" in pn:
+                specs["package"] = "SOIC-8"
+        else:
+            specs["manufacturer"] = "Espressif"
+            specs["package"] = "SMD"
+        return _finalize(specs)
+
+    # 20f. Op-Amps, Optocouplers, Logic, Memory, Interface, SMPS, Triacs & Thyristors
+    if re.match(r"^(?:LM358|LM324|LM2904|LM2902|LM393|LM339|TL07[124]|TL08[124]|OP07|MCP60\d)", pn):
+        specs["mounting"] = "TH" if re.search(r"(?:N|P)$", pn) and not re.search(r"DR$|DT$|PWR$", pn) else "SMD"
+        if "324" in pn or "2902" in pn or "339" in pn or "074" in pn or "084" in pn:
+            specs["package"] = "DIP-14" if specs["mounting"] == "TH" else ("TSSOP-14" if "PW" in pn else "SOIC-14")
+        elif "DBV" in pn:
+            specs["package"] = "SOT-23-5"
+        else:
+            specs["package"] = "DIP-8" if specs["mounting"] == "TH" else ("TSSOP-8" if "PW" in pn else "SOIC-8")
+        specs["value_pn"] = rb_val if rb_mat else pn
+        specs["manufacturer"] = "Microchip" if pn.startswith("MCP") else "TI"
+        return specs
+
+    m_opt_p = re.match(r"^(PC817|EL817|LTV-?817|FOD817|MOC30\d{2}|6N13\d)(.*)$", pn)
+    if m_opt_p:
+        opt_base, opt_suf = m_opt_p.groups()
+        opt_suf_clean = re.sub(r"-LT$", "", opt_suf)
+        is_smd = any(s in opt_suf_clean for s in ("S", "M", "-G", "SD", "TR"))
+        specs["mounting"] = "SMD" if is_smd else "TH"
+        if opt_base.startswith(("MOC30", "6N13")):
+            specs["package"] = "DIP-6" if specs["mounting"] == "TH" else "SMD-6"
+            if opt_base.startswith("MOC30"):
+                specs["special_def"] = "Triac & SCR Output Optocouplers"
+        else:
+            specs["package"] = "DIP-4" if specs["mounting"] == "TH" else "SMD-4"
+        specs["value_pn"] = rb_val if rb_mat == "OPT" else pn
+        if pn.startswith("LTV") or pn.endswith("-LT"):
+            specs["manufacturer"] = "Liteon"
+        elif pn.startswith("EL"):
+            specs["manufacturer"] = "Everlight"
+        elif pn.startswith(("FOD", "MOC")):
+            specs["manufacturer"] = "ON Semiconductor"
+        else:
+            specs["manufacturer"] = "Sharp"
+        return specs
+
+    if rb_hit is not None:
+        # Matched any other IC/Triac/Thyristor in DEKA ERP rules.xlsx
+        specs["value_pn"] = rb_val
+        if rb_mat == "DIO":
+            specs["value_diode"] = rb_val
+        elif rb_mat == "FET":
+            specs["value_fet"] = rb_val
+        elif rb_mat == "TRA":
+            specs["value_tra"] = rb_val
+        if rb_mat in ("TRI", "SCR"):
+            specs["mounting"] = (
+                "SMD"
+                if any(s in pn for s in ("DPAK", "B2T", "WRG", "-A", "BT151S")) and "TWRG" not in pn
+                else "TH"
+            )
+            if rb_mat == "SCR":
+                specs["package"] = "DPAK" if specs["mounting"] == "SMD" else "TO-220AB"
+            else:
+                specs["package"] = "TO-252" if specs["mounting"] == "SMD" else "TO-220"
+            specs["manufacturer"] = "ST" if pn.startswith(("BTA", "BTB", "T", "TYN")) else "NXP"
+        else:
+            pkg_r, mnt_r = resolve_ic_package_and_mounting(pn)
+            if mnt_r:
+                specs["mounting"] = mnt_r
+            if pkg_r:
+                specs["package"] = pkg_r
+            if pn.startswith(("ST", "VIPER", "M24C")):
+                specs["manufacturer"] = "ST"
+            elif pn.startswith(("74HC", "HEF", "PCF", "PCA")):
+                specs["manufacturer"] = "Nexperia"
+            elif pn.startswith(("24LC", "24AA", "MCP", "CAP")):
+                specs["manufacturer"] = "Microchip"
+            elif pn.startswith("W25"):
+                specs["manufacturer"] = "Winbond"
+            elif pn.startswith(("LNK", "TNY", "TOP")):
+                specs["manufacturer"] = "Power Integrations"
+            elif pn.startswith("CC11"):
+                specs["manufacturer"] = "TI"
+            if rb_mat == "ICC" and "type_interface" not in specs:
+                ti_rb = extract_icc_type_interface(part_number=pn, rulebook=rulebook)
+                if ti_rb:
+                    specs["type_interface"] = ti_rb
+        return _finalize(specs)
+
+    return _finalize(specs)
 
 
-def extract_pdf_tables(file_bytes: bytes) -> list[list[list[str]]]:
-    """Extract all 2D tables from PDF bytes using pdfplumber without any external API or network calls."""
+def extract_pdf_tables(file_bytes: bytes, max_pages: int = 10) -> list[list[list[str]]]:
+    """Extract 2D tables from PDF bytes using pdfplumber (page-capped to avoid catalog DoS)."""
     tables: list[list[list[str]]] = []
     try:
         import pdfplumber
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-            for page in pdf.pages:
+            for page in pdf.pages[:max_pages]:
                 page_tables = page.extract_tables()
                 if page_tables:
                     for t in page_tables:
@@ -2279,6 +3177,78 @@ def _extract_part_variant_table_row(text: str, part_number: str) -> dict[str, An
     return variant_specs
 
 
+_RULEBOOK_PKG_CACHE_LOCK = Lock()
+_RULEBOOK_PKG_CACHE_MAP: dict[int, dict[str, list[tuple[str, str]]]] = {}
+
+
+def _extract_rulebook_package(text: str, material_type: str, rulebook: RuleBook | None) -> str:
+    """Extract an IC/component package from text directly against DEKA rules.xlsx package entries.
+
+    Matches longest, most specific dictionary packages first with hyphen-aware boundaries so
+    e.g. 'SOT-23-6' beats 'SOT-23', 'SOP-8C' beats 'SOP-8', and 'Blue+Wifi Trans. Module'
+    never falsely matches bare 'Module'.
+    """
+    if not text or not text.strip() or rulebook is None:
+        return ""
+    type_key = _normalize_label(material_type)
+    rb_id = id(rulebook)
+    with _RULEBOOK_PKG_CACHE_LOCK:
+        per_rb = _RULEBOOK_PKG_CACHE_MAP.get(rb_id)
+        if per_rb is None:
+            per_rb = {}
+            _RULEBOOK_PKG_CACHE_MAP[rb_id] = per_rb
+        candidates = per_rb.get(type_key)
+        if candidates is None:
+            pkg_entries = rulebook.by_type_attribute.get(type_key, {}).get("package", ())
+            seen: set[str] = set()
+            built: list[tuple[str, str]] = []
+            for e in pkg_entries:
+                raw_desc = (e.value_description or "").strip().rstrip(",").strip()
+                if not raw_desc or len(raw_desc) < 2:
+                    continue
+                low_d = raw_desc.casefold()
+                if low_d in ("smd", "th", "tht", "dip", "none", "standart", "standard"):
+                    continue
+                if low_d not in seen:
+                    seen.add(low_d)
+                    built.append((raw_desc, low_d))
+            # Sort longest first, placing bare generic tokens ('module', 'lga', 'qfn', 'dfn', 'bga') last
+            _generic_pkgs = {"module", "lga", "qfn", "dfn", "bga", "soic", "sop", "tssop", "ssop", "msop", "sot", "axial", "radial"}
+            built.sort(key=lambda x: (1 if x[1] in _generic_pkgs else 0, -len(x[0])))
+            candidates = built
+            per_rb[type_key] = candidates
+
+    if not candidates:
+        return ""
+
+    # Scan only the concise header/package area (avoid deep body tables on long PDFs)
+    scan_text = text[:4000]
+    # Pass 1: Strict exact description match across all candidates first (preserves SOT23-6 vs SOT-23-6, SOP-16 vs SSOP-16)
+    for raw_desc, low_d in candidates:
+        if low_d == "module":
+            if re.search(
+                r"(?<!trans\.\s)(?<!transmitter\s)(?<!lora\s)(?<!lte\s)(?<!nb-iot\s)(?<!txrx\s)(?<!powersmd\s)(?<!wi-fi\s)(?<!wifi\s)(?<!bluetooth\s)(?<!ble\s)(?<!rf\s)(?<!\d\s)\bmodule\b(?=\s*[,/;]|$)",
+                scan_text,
+                re.I,
+            ):
+                return raw_desc
+            continue
+        pat = rf"(?<![A-Za-z0-9\-/]){re.escape(raw_desc)}(?![A-Za-z0-9\-/])"
+        if re.search(pat, scan_text, re.I):
+            return raw_desc
+    # Pass 2: Flexible hyphen tolerance (e.g. SOT23-5 <-> SOT-23-5, SOIC-8 <-> SOIC8, LQFP64 <-> LQFP-64, DIP8 <-> DIP-8) and MSOP-8 -> MSOP-8EP
+    for raw_desc, low_d in candidates:
+        if low_d == "module":
+            continue
+        if re.search(r"^(?:SOT|SOIC|SOP|SSOP|MSOP|TSSOP|TSOT|SC|QFN|DFN|LGA|BGA|TO|SOD|LQFP|TQFP|QFP|DIP|QSOP|NSOP|HWQFN|TFBGA|LFBGA)", raw_desc, re.I):
+            flex = re.sub(r"([A-Za-z]+)-?(\d)", r"\1-?\2", re.escape(raw_desc).replace(r"\-", "-"))
+            if re.search(rf"(?<![A-Za-z0-9\-/]){flex}(?![A-Za-z0-9\-/])", scan_text, re.I):
+                return raw_desc
+    if re.search(r"(?<![A-Za-z0-9\-/])MSOP-?8(?![A-Za-z0-9\-/])", scan_text, re.I):
+        return "MSOP-8"
+    return ""
+
+
 def extract_component_specs(
     material_type: str,
     text: str,
@@ -2298,26 +3268,40 @@ def extract_component_specs(
     elif len(material_type) > len(text) and len(text) <= 4:
         material_type, text = text, material_type
 
-    specs = decode_manufacturer_pn(part_number)
-    pn = part_number.strip().upper()
-    pn_lower = pn.lower()
+    clean_inner_pn, inline_brand_hint = _unwrap_pn_and_brand(part_number, rulebook=rulebook)
+    specs = decode_manufacturer_pn(part_number, rulebook=rulebook)
+    pn = _tr_upper(clean_inner_pn or part_number)
+    pn_lower = _tr_fold(clean_inner_pn or part_number)
     text_lower = text.casefold()
     is_cat = is_catalog or is_catalog_document_name(part_number)
 
     # 1. Native 2D Table Extraction via pdfplumber
+    _allow_cable_length = material_type in ("ANT", "ADP", "CBL", "CON")
     if file_bytes:
         table_specs = match_part_number_in_tables(file_bytes, part_number)
         for k, v in table_specs.items():
+            if k == "cable_length" and not _allow_cable_length:
+                continue
             if k not in specs:
                 specs[k] = v
 
     # 2. Universal Line-by-Line Regex Fallback for multi-part catalogs
     variant_specs = _extract_part_variant_table_row(text, part_number)
     for k, v in variant_specs.items():
+        if k == "cable_length" and not _allow_cable_length:
+            continue
         if k not in specs:
             specs[k] = v
 
     # Mounting
+    if material_type == "MCU" and text.strip():
+        if re.search(r"\b(?:th\s+dip|through[\s-]hole|tht|spdip|pdip|\bdip-?\d{1,2}\b)", text_lower):
+            specs["mounting"] = "TH"
+    elif material_type in ("TRF", "LDR") and text.strip():
+        if re.search(r"\b(?:th|through[\s-]hole|tht|radial|leaded|dip)\b", text_lower) and not re.search(r"\b(?:smd|smt|surface[\s-]mount)\b", text_lower):
+            specs["mounting"] = "TH"
+        elif re.search(r"\b(?:smd|smt|surface[\s-]mount)\b", text_lower):
+            specs["mounting"] = "SMD"
     if "mounting" not in specs:
         if material_type == "CON":
             if "cable" in text_lower or text_lower.startswith("cable"):
@@ -2328,14 +3312,19 @@ def extract_component_specs(
                 specs["mounting"] = "TH"
             else:
                 specs["mounting"] = "SMD"
-        elif re.search(r"\b(?:through[\s-]hole|tht|dip|radial|leaded|wave\s+soldering|terminal\s+pins)\b", text_lower):
+        elif re.search(r"\b(?:through[\s-]hole|tht|\bth\b|dip|radial|leaded|wave\s+soldering|terminal\s+pins)\b", text_lower):
             specs["mounting"] = "TH"
         elif re.search(r"\b(?:surface[\s-]mount|smd|smt|chip\s+(?:resistor|capacitor|inductor|fuse))\b", text_lower):
             specs["mounting"] = "SMD"
-        else:
-            specs["mounting"] = "SMD"  # standard default for modern electronic parts
+        elif text_lower.strip():
+            specs["mounting"] = "SMD"  # default only when document text exists (avoid blocking Tier 3/4 on MPN-only)
 
     # Package (Avoid greedy first match from table if catalog series)
+    if not is_cat and text.strip():
+        rb_pkg_text = _extract_rulebook_package(text, material_type, rulebook)
+        _pkg_prio_types = set(load_canonical_overrides().get("rulebook_package_priority_types") or ())
+        if rb_pkg_text and (material_type in _pkg_prio_types or "package" not in specs):
+            specs["package"] = rb_pkg_text
     if "package" not in specs and not is_cat:
         pkg = _extract_package(text)
         if pkg:
@@ -2361,24 +3350,69 @@ def extract_component_specs(
             elif re.search(r"\b(?:to-?92)\b", text_lower):
                 specs["package"] = "TO-92"
 
-    # Manufacturer: document text is authoritative when an explicit manufacturer is mentioned
+    # Manufacturer: customer-wrapped PN brand hint takes priority; otherwise document text is authoritative
     mfr_registry = rulebook.manufacturers if (rulebook and rulebook.manufacturers) else KNOWN_MANUFACTURERS
-    outer_company_m = re.search(r"\b([A-Za-z0-9İıŞşĞğÇçÖöÜü\s-]{3,30})\s*\(([^)]+)\)", text)
-    found_outer = False
-    if outer_company_m:
-        cand_outer = outer_company_m.group(1).strip().casefold()
-        for kw, name, code in mfr_registry:
-            if kw == cand_outer or re.search(rf"\b{re.escape(kw)}\b", cand_outer):
-                specs["manufacturer"] = name
-                specs["manufacturer_code"] = code
-                found_outer = True
-                break
-    if not found_outer:
-        for kw, name, code in mfr_registry:
-            if re.search(rf"(?:^|(?<=\W)){re.escape(kw)}(?=\W|$)", text_lower):
-                specs["manufacturer"] = name
-                specs["manufacturer_code"] = code
-                break
+    if inline_brand_hint:
+        # Refine generic stock-code brand if description explicitly names a more specific customer variant (e.g. 'ALKOR ALT1')
+        if inline_brand_hint.upper() == "ALKOR" and text.strip() and "alkor alt1" in _tr_fold(text):
+            specs["manufacturer"] = "ALKOR ALT1"
+            specs["manufacturer_code"] = "Z8"
+        else:
+            specs["manufacturer"] = inline_brand_hint
+            ib_code = _resolve_manufacturer_code(inline_brand_hint, rulebook)
+            if ib_code:
+                specs["manufacturer_code"] = ib_code
+    else:
+        outer_company_m = re.search(r"\b([A-Za-z0-9İıŞşĞğÇçÖöÜü\s.\-]{3,30})\s*\(([^)]+)\)", text)
+        found_outer = False
+        if outer_company_m:
+            cand_outer = _tr_fold(outer_company_m.group(1).strip())
+            for kw, name, code in mfr_registry:
+                kw_f = _tr_fold(kw)
+                if kw_f == cand_outer or re.search(rf"(?:^|(?<=\W)){re.escape(kw_f)}(?=\W|$)", cand_outer):
+                    specs["manufacturer"] = name
+                    specs["manufacturer_code"] = code
+                    found_outer = True
+                    break
+        if not found_outer:
+            text_fold = _tr_fold(text)
+            for kw, name, code in mfr_registry:
+                kw_f = _tr_fold(kw)
+                # Require uppercase 'CORE' so ordinary lowercase English word 'core' (e.g. Cortex-M4 core, ferrite core) never hijacks manufacturer
+                if kw_f == "core":
+                    if re.search(r"(?:^|(?<=\W))CORE(?=\W|$)", text):
+                        specs["manufacturer"] = name
+                        specs["manufacturer_code"] = code
+                        break
+                    continue
+                if re.search(rf"(?:^|(?<=\W)){re.escape(kw_f)}(?=\W|$)", text_fold):
+                    specs["manufacturer"] = name
+                    specs["manufacturer_code"] = code
+                    break
+            # Exact trailing token fallback for short or alternate Q aliases in text (e.g. ", CY", ", BL", ", Holtek", ", Atmel", ", FTDI")
+            if text.strip():
+                tail_mfr = text.strip().rstrip(",").rsplit(",", 1)[-1].strip()
+                tail_fold = _tr_fold(tail_mfr)
+                _short_mfr_aliases = {
+                    "cy": ("CY", "CY"),
+                    "bl": ("BL", "Z10"),
+                    "simcom": ("SIMcom", "SMC"),
+                    "micronas": ("Micronas", "MX"),
+                    "ftdi": ("FTDI", "FT"),
+                    "tuya": ("Tuya", "TA"),
+                    "wch": ("WCH", "WC"),
+                    "wich": ("WCH", "WC"),
+                    "psemi": ("pSEMİ", "PSM"),
+                    "seeed tech.": ("Seeed Tech", "SET"),
+                    "seeed tech": ("Seeed Tech", "SET"),
+                    "holtek": ("Holtek", "HT"),
+                    "atmel": ("Atmel", "AT"),
+                    "diodes": ("Diodes", "DI"),
+                    "hiliwei tech": ("Hiliwei Tech", "HIT"),
+                    "hiliwei": ("Hiliwei Tech", "HIT"),
+                }
+                if tail_fold in _short_mfr_aliases and (not specs.get("manufacturer") or tail_fold in ("holtek", "atmel", "diodes", "hiliwei tech", "hiliwei")):
+                    specs["manufacturer"], specs["manufacturer_code"] = _short_mfr_aliases[tail_fold]
 
     # Material-specific attributes
     if material_type == "CAP":
@@ -2398,7 +3432,7 @@ def extract_component_specs(
         if "tolerance" not in specs and not is_cat:
             tol_dec = _extract_tolerance(text_lower)
             if tol_dec is not None:
-                specs["tolerance"] = f"%{int(tol_dec)}"
+                specs["tolerance"] = f"%{int(tol_dec) if tol_dec == int(tol_dec) else f'{tol_dec:g}'}"
 
         # Dielectric / Special
         if "special_def" not in specs:
@@ -2426,7 +3460,7 @@ def extract_component_specs(
         if "tolerance" not in specs and not is_cat:
             tol_dec = _extract_tolerance(text_lower)
             if tol_dec is not None:
-                specs["tolerance"] = f"%{int(tol_dec)}"
+                specs["tolerance"] = f"%{int(tol_dec) if tol_dec == int(tol_dec) else f'{tol_dec:g}'}"
 
         # Wattage (do not guess for catalog)
         if "wattage" not in specs and not is_cat:
@@ -2467,10 +3501,10 @@ def extract_component_specs(
                 specs["special_def"] = "General"
 
     elif material_type == "DIO":
-        # Standard M1-M7 surface-mount rectifier series (SMA, 1A)
+        # Standard M1-M7 surface-mount rectifier series (SMA, 1A) — match from PN only (never hijack 'Marking code M3' on SS34!)
         m_pn = re.search(r"(?:^|[^A-Za-z0-9])M([1-7])(?:[^A-Za-z0-9]|$)", pn)
-        if not m_pn:
-            m_pn = re.search(r"\bM([1-7])\b", text)
+        if not m_pn and (not pn or is_cat):
+            m_pn = re.search(r"(?<!marking\s)(?<!code\s)\bM([1-7])\b", text[:300])
         if m_pn:
             m_digit = m_pn.group(1)
             v_map = {"1": "50V", "2": "100V", "3": "200V", "4": "400V", "5": "600V", "6": "800V", "7": "1000V"}
@@ -2495,7 +3529,7 @@ def extract_component_specs(
             elif "bridge" in text_lower:
                 specs["type_diode"] = "Bridge"
             elif "rectifier" in text_lower or m_pn:
-                specs["type_diode"] = "Standart Doğrultucu"
+                specs["type_diode"] = "Standard"
 
         # Diode Value / PN
         if "value_diode" not in specs:
@@ -2591,26 +3625,40 @@ def extract_component_specs(
 
     elif material_type in ("FET", "TRA"):
         if material_type == "FET":
-            if "n-channel" in text_lower or "n channel" in text_lower:
-                specs["fet_channel"] = "N Channel"
-            elif "p-channel" in text_lower or "p channel" in text_lower:
-                specs["fet_channel"] = "P Channel"
-            specs["value_fet"] = part_number.strip()
+            if "fet_channel" not in specs:
+                has_n = "n-channel" in text_lower or "n channel" in text_lower
+                has_p = "p-channel" in text_lower or "p channel" in text_lower
+                if has_n and has_p:
+                    specs["fet_channel"] = "N-P Channel"
+                elif has_n:
+                    specs["fet_channel"] = "N Channel"
+                elif has_p:
+                    specs["fet_channel"] = "P Channel"
+            if part_number.strip():
+                specs.setdefault("value_fet", part_number.strip())
         else:
-            if "npn" in text_lower:
-                specs["tra_type"] = "NPN"
-            elif "pnp" in text_lower:
-                specs["tra_type"] = "PNP"
-            specs["value_tra"] = part_number.strip()
+            if "tra_type" not in specs:
+                has_npn = bool(re.search(r"\bnpn\b", text_lower))
+                has_pnp = bool(re.search(r"\bpnp\b", text_lower))
+                if has_npn and has_pnp:
+                    specs["tra_type"] = "NPN/PNP"
+                elif has_npn:
+                    specs["tra_type"] = "NPN"
+                elif has_pnp:
+                    specs["tra_type"] = "PNP"
+            if part_number.strip():
+                specs.setdefault("value_tra", part_number.strip())
 
     elif material_type == "ICR":
-        if "ldo" in text_lower or "linear" in text_lower:
-            specs["type_regulator"] = "LDO"
-        elif "reference" in text_lower:
-            specs["type_regulator"] = "Voltage Reference"
-        volt_dec = _extract_voltage(text_lower)
-        if volt_dec is not None:
-            specs["regulator_voltage"] = f"{volt_dec}V"
+        if "type_regulator" not in specs:
+            if "ldo" in text_lower or "linear" in text_lower:
+                specs["type_regulator"] = "Linear Regulator"
+            elif "reference" in text_lower:
+                specs["type_regulator"] = "Voltage Reference"
+        if "regulator_voltage" not in specs:
+            volt_dec = _extract_voltage(text_lower)
+            if volt_dec is not None:
+                specs["regulator_voltage"] = f"{volt_dec}V"
 
     elif material_type == "CON":
         # Connector Type
@@ -2803,6 +3851,9 @@ def extract_component_specs(
                 ("yellow", "Yellow"),
                 ("green", "Green"),
                 ("blue", "Blue"),
+                ("cool white", "Cool White"),
+                ("neutral white", "Neutral White"),
+                ("warm white", "Warm White"),
                 ("white", "White"),
                 ("red", "Red"),
                 ("kırmızı", "Red"),
@@ -2818,6 +3869,10 @@ def extract_component_specs(
                 if re.search(rf"\b{pat}\b", text_lower):
                     specs["led_color"] = col
                     break
+        if "color_temp" not in specs:
+            m_cct = re.search(r"\b(2700|3000|3500|4000|5000|5700|6500)\s*k\b", text_lower)
+            if m_cct:
+                specs["color_temp"] = f"{m_cct.group(1)}K"
 
     elif material_type == "FUS":
         # Type Fuse
@@ -2832,11 +3887,12 @@ def extract_component_specs(
                 specs["type_fuse"] = "Fuses"
         # Fuse Current
         if "fuse_current" not in specs and not is_cat:
-            cur_m = re.search(r"(?:rated\s+current|current\s+rating|ihold|hold\s+current)[:\s=]+(\d+(?:\.\d+)?\s*(?:ma|a))\b", text_lower)
+            cur_m = re.search(r"(?:rated\s+current|current\s+rating|ihold|hold\s+current)[:\s=]+(\d+(?:\.\d+)?)\s*(ma|a)\b", text_lower)
             if not cur_m:
-                cur_m = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:a|ma)\b", text_lower)
+                cur_m = re.search(r"\b(\d+(?:\.\d+)?)\s*(ma|a)\b", text_lower)
             if cur_m:
-                specs["fuse_current"] = cur_m.group(0).replace(" ", "").upper()
+                num_s, u_s = cur_m.group(1), cur_m.group(2).lower()
+                specs["fuse_current"] = f"{num_s}{'mA' if u_s == 'ma' else 'A'}"
 
     elif material_type == "VAR":
         # Check part number coding for disc diameter (e.g. B72207 -> 7mm, S07 -> 7mm, B72210 -> 10mm, B72214 -> 14mm)
@@ -2861,7 +3917,7 @@ def extract_component_specs(
                 vac_m = re.search(r"\b(\d+)\s*(?:vac|v\s*ac|vrms)\b", text_lower)
                 if vac_m:
                     specs["voltage_ac"] = f"{vac_m.group(1)}VAC"
-                elif "271" in part_number or "275" in text_lower:
+                elif "271" in part_number:
                     specs["voltage_ac"] = "275VAC"
 
         # Varistor Size
@@ -2893,7 +3949,7 @@ def extract_component_specs(
         if "tolerance" not in specs and not is_cat:
             tol_dec = _extract_tolerance(text_lower)
             if tol_dec is not None:
-                specs["tolerance"] = f"%{int(tol_dec)}"
+                specs["tolerance"] = f"%{int(tol_dec) if tol_dec == int(tol_dec) else f'{tol_dec:g}'}"
 
     elif material_type == "CRY":
         # Frequency / Value
@@ -3023,7 +4079,11 @@ def extract_component_specs(
         if "ferrite_type" not in specs:
             if "toroid" in text_lower:
                 specs["ferrite_type"] = "Toroid"
-            else:
+            elif (
+                specs.get("mounting") != "SMD"
+                and specs.get("package") not in ("0201", "0402", "0603", "0805", "1206", "1210", "1812")
+                and any(k in text_lower for k in ("axial", "through hole", "thru-hole", "leaded"))
+            ):
                 specs["ferrite_type"] = "Axial"
 
     elif material_type == "BUZ":
@@ -3148,15 +4208,84 @@ def extract_component_specs(
                 specs["manufacturer_code"] = "EM"
 
     elif material_type == "TRF":
+        pn_trf = (clean_inner_pn or pn).strip().upper()
+        pn_trf_l = pn_trf.lower()
+        if "dummy" in pn_trf_l or "dummy materials" in text_lower or "none part number" in text_lower:
+            specs.setdefault("manufacturer", "Deka")
+            specs.setdefault("manufacturer_code", "DK")
+        if "nanjing mengya" in text_lower and "manufacturer" not in specs:
+            specs["manufacturer"] = "Nanjing Mengya"
+            specs["manufacturer_code"] = "NA"
+        if "manufacturer" not in specs and re.match(r"^(?:75031\d{4}|74423\d{4}|74427\d{4}|74480\d{4}|74486\d{4}|744224)$", pn_trf):
+            specs["manufacturer"] = "Wurth"
+            specs["manufacturer_code"] = "WU"
+        if pn_trf.startswith("19-TRF-NONE") or "none part number" in text_lower:
+            specs["mounting"] = "TH"
+        if "mounting" not in specs:
+            if re.match(r"^(?:ACT45B|ACT32P|ACM2012|ACM55V|ACM70V|DLW21|DLW5BT|SRF4530|SRF7038|WCB3225|B82793|74423\d|744224|744272|PA2748|H1102|H5143|750319)", pn_trf):
+                specs["mounting"] = "SMD"
+            elif re.match(r"^(?:PLA10|744804|744861|LFU09V|CV507100|BV\s*201|BV\s*302|BV\s*EI|EI\s*306|EI661001|AC1050|ZMCT123|FWPTEE|ASL09|ASL10|EE13|EE16|EFD25|PQ2020|XCBK|SX-0237|MF04055|19-TRF-NONE)", pn_trf):
+                specs["mounting"] = "TH"
         if "type_transformer" not in specs:
-            if re.search(r"\b(?:isolation\s+transformer)\b", text_lower):
-                specs["type_transformer"] = "Isolation Transformer"
+            if "none part number" in text_lower or pn_trf.startswith("19-TRF-NONE"):
+                specs["type_transformer"] = "__NONE__"
             elif re.search(r"\b(?:smps\s+transformer|switch[\s-]mode\s+transformer)\b", text_lower):
                 specs["type_transformer"] = "SMPS Transformer"
-            elif re.search(r"\b(?:common\s+mode\s+choke|power\s+choke|choke\s+coil)\b", text_lower):
+            elif re.search(r"\b(?:current\s+sense\s+transformer|current\s+transformer)\b", text_lower):
+                specs["type_transformer"] = "Current Sense Transformer"
+            elif re.search(r"\b(?:isolation\s+transformer|isolation\s+and\s+data\s+interface\s+transformer|lan\s+transformer|ethernet\s+transformer)\b", text_lower):
+                specs["type_transformer"] = "Isolation Transformer"
+            elif re.search(r"\b(?:power\s+transformer)\b", text_lower):
+                specs["type_transformer"] = "Power Transformer"
+            elif re.search(r"\b(?:common\s+mode\s+choke|choke\s+comm[eo]n\s+mode|common\s+mode\s+filter|2\s*line\s+common\s+mode|power\s+choke|choke\s+coil)\b", text_lower):
                 specs["type_transformer"] = "Choke Coil"
-            else:
+            elif re.search(r"\b(?:flyback\s+transformer|flyback|pq2020)\b", text_lower) or pn_trf.startswith("PQ2020"):
+                specs["type_transformer"] = "Flyback Transformer"
+            elif re.search(r"\b(?:voltage\s+transformer)\b", text_lower):
+                specs["type_transformer"] = "Voltage Transformer"
+            elif re.search(r"\b(?:selenoid\s+valve|solenoid\s+valve)\b", text_lower):
+                specs["type_transformer"] = "Selenoid Valve"
+            elif re.search(r"\b(?:standard\s+transformer)\b", text_lower):
                 specs["type_transformer"] = "Standard Transformer"
+            elif re.match(r"^(?:ACT45B|ACT32P|ACM2012|ACM55V|ACM70V|DLW21|DLW5BT|SRF4530|SRF7038|PLA10|WCB3225|LFU09V|B82793|74423\d|744224|744272|744804|744861|PA2748|CV507100)", pn_trf):
+                specs["type_transformer"] = "Choke Coil"
+            elif re.match(r"^H1102", pn_trf):
+                specs["type_transformer"] = "Isolation Transformer"
+            elif re.match(r"^(?:AC1050|ZMCT123)", pn_trf):
+                specs["type_transformer"] = "Current Sense Transformer"
+            elif re.match(r"^(?:H5143|750319|BV\s*201|BV\s*302)", pn_trf):
+                specs["type_transformer"] = "Power Transformer"
+            elif re.match(r"^(?:FWPTEE|EE13|EE16|EFD25|XCBK|SX-0237|MF04055|EPT-2642)", pn_trf):
+                specs["type_transformer"] = "SMPS Transformer"
+            elif re.match(r"^(?:BV\s*EI|EI\s*306|EI661001|ASL09|ASL10|RN13)", pn_trf):
+                specs["type_transformer"] = "Standard Transformer"
+            elif text.strip():
+                specs["type_transformer"] = "Standard Transformer"
+
+    elif material_type == "LDR":
+        pn_ldr = (clean_inner_pn or pn).strip().upper()
+        if "mounting" not in specs:
+            specs["mounting"] = "TH"
+        if "package" not in specs:
+            if "axial" in text_lower:
+                specs["package"] = "Axial"
+            else:
+                specs["package"] = "Radial"
+        if "pitch" not in specs:
+            # Strip lead-length clause ("Bacak Uzunluğu : 32mm") before extracting LDR head diameter/pitch (3mm, 5mm, etc.)
+            ldr_head_text = re.split(r"(?:bacak\s+uzunlu[ğg]u|lead\s+length)", text_lower, maxsplit=1)[0]
+            m_ldr_p = re.search(r"\b(\d+(?:\.\d+)?)\s*mm\b", ldr_head_text)
+            if m_ldr_p:
+                specs["pitch"] = f"{m_ldr_p.group(1)}mm"
+            elif re.match(r"^GL55\d{2}", pn_ldr):
+                specs["pitch"] = "5mm"
+        if "manufacturer" not in specs:
+            if "excelitas" in text_lower:
+                specs["manufacturer"] = "Excelitas"
+                specs["manufacturer_code"] = "EX"
+            elif "senba" in text_lower:
+                specs["manufacturer"] = "Senba"
+                specs["manufacturer_code"] = "SE"
 
     elif material_type == "ANT":
         # Mounting: TH (Flex / Board / Embedded Antenna), SMD (Chip), Cable (External Cable)
@@ -3361,9 +4490,105 @@ def extract_component_specs(
             else:
                 specs["serial_counter"] = "011"
 
-    # Common for ICs and discrete parts: set part number as value
+    elif material_type == "ICM":
+        if "size_memory" not in specs:
+            pn_icm = (clean_inner_pn or pn).strip().upper()
+            m_mem = re.search(r"\b(\d+(?:\.\d+)?)\s*(kbit|kb|mbit|mb|gbit|gb)\b", text_lower)
+            if m_mem:
+                u_mem = m_mem.group(2)
+                unit_std = "Kb" if u_mem.startswith("k") else ("Mb" if u_mem.startswith("m") else "Gb")
+                specs["size_memory"] = f"{m_mem.group(1)}{unit_std}"
+            elif re.match(r"^(?:24LC|24C|24AA|CAT24C|M24C|AT24C)(\d{2,3})", pn_icm):
+                m_ee = re.match(r"^(?:24LC|24C|24AA|CAT24C|M24C|AT24C)(\d{2,3})", pn_icm)
+                if m_ee:
+                    specs["size_memory"] = f"{int(m_ee.group(1))}Kb"
+            elif re.match(r"^(?:W25[QX]|AT25SF|MX25L|GD25Q)(\d{2,3})", pn_icm):
+                m_fl = re.match(r"^(?:W25[QX]|AT25SF|MX25L|GD25Q)(\d{2,3})", pn_icm)
+                if m_fl:
+                    code_n = m_fl.group(1)
+                    if code_n == "01":
+                        specs["size_memory"] = "1Gb"
+                    elif code_n in ("04", "041", "40"):
+                        specs["size_memory"] = "4Mb"
+                    elif code_n in ("08", "80"):
+                        specs["size_memory"] = "8Mb"
+                    elif code_n in ("16", "32", "64", "128", "256"):
+                        specs["size_memory"] = f"{int(code_n)}Mb"
+
+    elif material_type == "ICD":
+        if "type_driver" not in specs:
+            if any(k in text_lower for k in ("ses entegresi", "audio", "speaker amp", "class-d", "class d")):
+                specs["type_driver"] = "Ses Entegresi"
+            elif any(k in text_lower for k in ("motor sürücü", "motor driver", "stepper", "h-bridge", "brushless", "bldc")):
+                specs["type_driver"] = "Motor Sürücü"
+            elif any(k in text_lower for k in ("led sürücü", "led driver", "constant current led")):
+                specs["type_driver"] = "Led Sürücü"
+            elif any(k in text_lower for k in ("güç sürücü", "gate driver", "half-bridge", "half bridge", "mosfet driver", "power driver", "igbt driver")):
+                specs["type_driver"] = "Güç Sürücü"
+
+    elif material_type == "ICB":
+        if "type_battery_ic" not in specs:
+            pn_icb = (clean_inner_pn or pn).strip().upper()
+            if any(k in text_lower for k in ("battery charger", "charger", "şarj")) or pn_icb.startswith(("TP4056", "BQ24", "BQ25")):
+                specs["type_battery_ic"] = "Battery Chargers"
+            elif any(k in text_lower for k in ("batarya koruma", "battery protection", "protector", "overcharge")) or pn_icb.startswith(("DW01", "S-8245")):
+                specs["type_battery_ic"] = "Batarya Koruma"
+            elif any(k in text_lower for k in ("batarya yönetimi", "battery management", "bms", "fuel gauge", "battery monitor")) or pn_icb.startswith("CW1244"):
+                specs["type_battery_ic"] = "Batarya Yönetimi"
+
+    elif material_type == "FLT":
+        if "filter_type" not in specs:
+            if "saw" in text_lower:
+                specs["filter_type"] = "SAW Filters"
+            elif "band pass" in text_lower or "bandpass" in text_lower:
+                specs["filter_type"] = "Band Pass"
+        if "frequency_str" not in specs:
+            m_ff = re.search(r"\b(\d+(?:\.\d+)?)\s*(mhz|khz|ghz)\b", text_lower)
+            if m_ff:
+                u_f = "MHz" if m_ff.group(2) == "mhz" else ("kHz" if m_ff.group(2) == "khz" else "GHz")
+                specs["frequency_str"] = f"{m_ff.group(1)}{u_f}"
+
+    elif material_type == "ENC":
+        if "encoder_resolution" not in specs:
+            m_enc = re.search(r"\b(12|18|24)\s*(?:pulses?|ppr|detents?)\b", text_lower)
+            if m_enc:
+                specs["encoder_resolution"] = f"{m_enc.group(1)} pulses"
+
+    elif material_type == "SPK":
+        if "impedance_speaker" not in specs:
+            m_imp = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:ohm|ω)\b", text_lower)
+            if m_imp:
+                specs["impedance_speaker"] = f"{m_imp.group(1)} Ohm"
+        if "sound_level_speaker" not in specs:
+            m_db = re.search(r"\b(\d{2,3})\s*db\b", text_lower)
+            if m_db:
+                specs["sound_level_speaker"] = f"{m_db.group(1)}dB"
+        if "size_speaker" not in specs:
+            m_sz = re.search(r"\b(\d+(?:\.\d+)?\s*[x×]\s*\d+(?:\.\d+)?\s*mm)\b", text_lower)
+            if m_sz:
+                specs["size_speaker"] = re.sub(r"\s+", "", m_sz.group(1)).replace("×", "x")
+
+    elif material_type == "ICC":
+        from .providers import extract_icc_type_interface
+
+        if not specs.get("type_interface") or text.strip():
+            ti_extracted = extract_icc_type_interface(
+                text,
+                part_number=clean_inner_pn or part_number,
+                rulebook=rulebook,
+            )
+            if ti_extracted:
+                specs["type_interface"] = ti_extracted
+        # If text explicitly describes an SMD module / microphone without a standard dictionary package, default to Non-Standard
+        if not specs.get("package") and text.strip():
+            ti_cf = (specs.get("type_interface") or "").casefold()
+            if "non-standard" in text_lower or any(k in ti_cf for k in ("module", "microphone", "rf trans")):
+                specs["package"] = "Non-Standard"
+
+    # Common for ICs and discrete parts: set clean part number as value without clobbering already-resolved value_pn
     if material_type in ("OPT", "ICS", "MCU", "TRI", "SCR", "AMP", "FLT", "ICL", "ICM", "ICC", "ICD", "ICB"):
-        specs["value_pn"] = part_number.strip()
+        if not specs.get("value_pn"):
+            specs["value_pn"] = (clean_inner_pn or part_number).strip()
 
     return specs
 
@@ -3378,7 +4603,12 @@ CORE_ATTRIBUTES_BY_TYPE: dict[str, set[str]] = {
     "TRA": {"mounting", "package", "value", "typetransistor", "specialdefinitiontransistor", "q"},
     "ICR": {"mounting", "package", "typeregulator", "regulatoroutputvoltage", "regulatorcurrent", "voltage", "q"},
     "ICS": {"mounting", "package", "value", "q"},
+    "ICC": {"mounting", "package", "typeinterfacesensorreceivertransceiver", "value", "q"},
     "MCU": {"mounting", "package", "value", "q"},
+    "ICL": {"mounting", "package", "value", "valuelogicics", "q"},
+    "ICM": {"mounting", "package", "sizememory", "value", "valuememory", "q"},
+    "ICD": {"mounting", "package", "typesesmotorledentegre", "value", "q"},
+    "ICB": {"mounting", "package", "typebataryayonetimentegresi", "value", "q"},
     "LED": {"mounting", "package", "ledcolor", "q"},
     "OPT": {"mounting", "package", "value", "q"},
     "REL": {"mounting", "relaycoilvoltage", "relaycontactvoltage", "relaycontactcurrent", "relaycontacttype", "q"},
@@ -3390,7 +4620,8 @@ CORE_ATTRIBUTES_BY_TYPE: dict[str, set[str]] = {
     "SWT": {"mounting", "typeswitch", "q"},
     "FER": {"ferritetypes", "q"},
     "BUZ": {"mounting", "buzzerratedvoltage", "buzzerfrequency", "soundlevelbuzzer", "buzzersize", "q"},
-    "TRF": {"mounting", "typetransformer", "q"},
+    "TRF": {"mounting", "typetransformer", "serial", "q"},
+    "LDR": {"mounting", "package", "pitch", "serial", "q"},
     "TRI": {"mounting", "package", "value", "q"},
     "SCR": {"mounting", "package", "value", "q"},
     "FLT": {"mounting", "package", "filtertype", "value", "q"},
@@ -3399,6 +4630,9 @@ CORE_ATTRIBUTES_BY_TYPE: dict[str, set[str]] = {
     "BAH": {"mounting", "typebatteryholder", "q"},
     "DSP": {"mounting", "typedisplay", "colordisplayled", "specialdefinitiondisplay", "q"},
     "ADP": {"typeadaptor", "voltageadapterinput", "voltageadapteroutput", "currentadapteroutput", "serial", "q"},
+    "MIC": {"mounting", "voltage", "soundlevelmic", "impedancemic", "pitch", "micfrequency", "q"},
+    "SPK": {"mounting", "impedancespeaker", "soundlevelspeaker", "sizespeaker", "q"},
+    "ENC": {"mounting", "encoderresolution360", "serial", "q"},
 }
 
 CARD_OR_INTERFACE_CONNECTORS: set[str] = {
@@ -3494,32 +4728,44 @@ def _find_candidate_specs_for_attribute(
     """Gather candidate (spec_key, spec_value) pairs from specs for an attribute."""
     candidates: list[tuple[int, str, str]] = []
 
+    _EXCLUDED_META_KEYS = {
+        "is_catalog", "notes", "description", "raw_text", "datasheet_path",
+        "material_type", "manufacturer_code", "capacitance_pf", "part_number",
+        "datasheet_url", "serial_counter", "value_pn", "value_diode", "value_fet", "value_tra",
+    }
+    _GENERIC_STOPWORDS = {
+        "type", "tip", "value", "size", "number", "no", "relay", "contact",
+        "special", "def", "definition", "interface", "sensor", "receiver", "transceiver",
+        "resistor", "resistors", "capacitor", "capacitors", "inductor", "diode",
+        "regulator", "display", "adapter", "buzzer", "fuse", "switch", "thermistor",
+    }
+
     attr_clean = attr_norm.replace("definition", "def").casefold()
-    attr_tokens = set(re.findall(r"[a-z0-9]+", attr_display_name.casefold()))
+    attr_tokens = set(re.findall(r"[a-z0-9]+", attr_display_name.casefold())) - _GENERIC_STOPWORDS
 
     for k, v in specs.items():
         if v is None or v == "":
             continue
-        if k in ("is_catalog", "notes", "description", "raw_text", "datasheet_path"):
+        if k in _EXCLUDED_META_KEYS:
             continue
 
         val_str = str(v).strip()
         k_clean = _normalize_label(k).replace("definition", "def").casefold()
-        k_tokens = set(re.findall(r"[a-z0-9]+", k.casefold()))
+        k_tokens = set(re.findall(r"[a-z0-9]+", k.casefold())) - _GENERIC_STOPWORDS
 
         priority = 0
 
         if k_clean == attr_clean or _normalize_label(k) == attr_norm:
             priority = 100
-        elif k_clean in attr_clean or attr_clean in k_clean:
+        elif len(k_clean) >= 5 and (k_clean in attr_clean or attr_clean in k_clean):
             priority = 80
-        elif k_tokens & attr_tokens:
+        elif k_tokens and attr_tokens and (k_tokens & attr_tokens):
             priority = 60
         else:
             val_clean = val_str.rstrip(",").strip().casefold()
             for e in entries:
                 e_desc_clean = (e.value_description or "").rstrip(",").strip().casefold()
-                if val_clean == e_desc_clean or _check_synonym_match(val_clean, e_desc_clean):
+                if e_desc_clean and (val_clean == e_desc_clean or _check_synonym_match(val_clean, e_desc_clean)):
                     priority = 40
                     break
 
@@ -3601,15 +4847,13 @@ def _match_spec_to_entries(
     return None, "BULUNAMADI"
 
 
-def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, Any]) -> tuple[list[PropertyMapping], str, str]:
-    """Map extracted specifications to the exact ERP rules for the material type."""
-    type_key = _normalize_label(material_type)
-    typed_rules = rulebook.by_type_attribute.get(type_key, {})
-    if not typed_rules:
-        # Fallback if material type not found in rulebook
-        return [], "", ""
+def _get_rulebook_attribute_sorts(rulebook: RuleBook, type_key: str) -> list[tuple[float, str, tuple[RuleEntry, ...]]]:
+    rb_id = id(rulebook)
+    with _RULEBOOK_SORT_CACHE_LOCK:
+        per_rb = _RULEBOOK_SORT_CACHE_MAP.get(rb_id)
+        if per_rb is not None and type_key in per_rb:
+            return per_rb[type_key]
 
-    # Sort attributes by their official SORTNO and attribute name
     by_sort: dict[tuple[float, str], list[RuleEntry]] = {}
     for e in rulebook.entries:
         if _normalize_label(e.material_type) == type_key and e.attribute_name:
@@ -3622,24 +4866,55 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
     attribute_sorts: list[tuple[float, str, tuple[RuleEntry, ...]]] = [
         (s, a, tuple(ents)) for (s, a), ents in sorted(by_sort.items(), key=lambda x: x[0][0])
     ]
+    with _RULEBOOK_SORT_CACHE_LOCK:
+        per_rb = _RULEBOOK_SORT_CACHE_MAP.get(rb_id)
+        if per_rb is None:
+            per_rb = {}
+            weakref.finalize(rulebook, _evict_rulebook_caches, rb_id)
+            _RULEBOOK_SORT_CACHE_MAP[rb_id] = per_rb
+        per_rb[type_key] = attribute_sorts
+    return attribute_sorts
+
+
+def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, Any]) -> tuple[list[PropertyMapping], str, str]:
+    """Map extracted specifications to the exact ERP rules for the material type."""
+    material_type = (material_type or "").strip().upper()
+    type_key = _normalize_label(material_type)
+    typed_rules = rulebook.by_type_attribute.get(type_key, {})
+    if not typed_rules:
+        # Fallback if material type not found in rulebook
+        return [], "", ""
+
+    attribute_sorts = _get_rulebook_attribute_sorts(rulebook, type_key)
 
     mappings: list[PropertyMapping] = []
     description_tokens: list[str] = []
     code_tokens: list[str] = []
 
+    _cap_non_meta_str = " ".join(
+        str(v)
+        for k, v in specs.items()
+        if k not in ("datasheet_url", "manufacturer", "manufacturer_code", "value_pn")
+    ).casefold()
+    _has_elec_signal = (
+        bool(specs.get("load_life"))
+        or bool(specs.get("size_cap"))
+        or any(k in _cap_non_meta_str for k in ("electrolytic", "aluminium", "aluminum", "radial"))
+    )
     is_ceramic_mlcc = (
-        material_type == "CAP" and (
-            specs.get("package") in ("0201", "0402", "0603", "0805", "1206", "1210", "1812", "2220") or
-            specs.get("special_def") in ("X7R", "X5R", "C0G", "NP0", "Y5V", "X7S", "NPO") or
-            "mlcc" in str(specs).casefold() or
-            (specs.get("mounting") == "SMD" and not any(k in str(specs).casefold() for k in ("electrolytic", "elec", "aluminium", "aluminum", "tantalum")))
+        material_type == "CAP"
+        and not _has_elec_signal
+        and (
+            specs.get("package") in ("0201", "0402", "0603", "0805", "1206", "1210", "1812", "2220")
+            or specs.get("special_def") in ("X7R", "X5R", "C0G", "NP0", "Y5V", "X7S", "NPO")
+            or "mlcc" in _cap_non_meta_str
+            or (specs.get("mounting") == "SMD" and "tantalum" not in _cap_non_meta_str)
         )
     )
     is_electrolytic = (
-        material_type == "CAP" and (
-            any(k in str(specs).casefold() for k in ("electrolytic", "elec", "aluminium", "aluminum")) or
-            bool(specs.get("load_life")) or bool(specs.get("size_cap"))
-        )
+        material_type == "CAP"
+        and not is_ceramic_mlcc
+        and _has_elec_signal
     )
 
     for sort_no, attr_norm, entries in attribute_sorts:
@@ -3659,28 +4934,13 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
             continue
 
         # Sequential ERP Counter (e.g. Serial Antenna Number, Serial Connector Number, Serial Crystal Number, etc.)
-        # These are internal sequential counters in DEKA ERP (e.g. 000023). They do not exist in manufacturer datasheets.
-        if "serial" in attr_norm:
-            counter_val = specs.get("serial_counter")
-            if not counter_val:
-                if material_type == "ADP":
-                    counter_val = "011"
-                elif material_type == "BAH":
-                    counter_val = "000XX"
-                else:
-                    counter_val = "0000XX"
-            elif material_type == "ADP":
-                if str(counter_val).isdigit():
-                    counter_val = f"{int(counter_val):03d}"
-            elif material_type == "CRY":
-                if str(counter_val).isdigit():
-                    counter_val = f"{int(counter_val):03d}"
-            elif material_type == "BAH":
-                if str(counter_val).isdigit():
-                    counter_val = f"{int(counter_val):05d}"
-            elif material_type == "ANT":
-                if str(counter_val).isdigit():
-                    counter_val = f"{int(counter_val):06d}"
+        # Guard: LED 'Serial Led Number' holds real Kelvin color-temp entries (5700K, 4000K...) rather than a blank counter.
+        is_blank_serial_counter = (
+            "serial" in attr_norm
+            and not any((e.value_description or "").strip() for e in entries)
+        )
+        if is_blank_serial_counter:
+            counter_val = get_serial_counter_value(material_type, specs.get("serial_counter"))
             mappings.append(PropertyMapping(
                 attribute_name=attr_display_name,
                 sort_no=sort_no,
@@ -3695,7 +4955,7 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
 
         # 1. MOUNTING
         if attr_norm == "mounting":
-            target = specs.get("mounting", "SMD").upper()
+            target = str(specs.get("mounting") or "SMD").strip().upper()
             extracted_val_str = target
             for e in entries:
                 if e.value == "S" and target == "SMD":
@@ -3715,110 +4975,214 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
 
         # 2. PACKAGE
         elif attr_norm in ("package", "packagecapacitor", "packageinductor"):
-            pkg = specs.get("package", "")
+            pkg = str(specs.get("package") or "").strip()
+            # Non-EIA 4-digit molded dimension codes on Inductors (e.g. '4030', '1275', '0630', '2525')
+            # belong to Size Inductor, not EIA Package (preserve standard EIA 0402/0603/0805/1206/1210/1812/2010/2512).
+            if (
+                material_type == "IND"
+                and specs.get("size_inductor")
+                and re.fullmatch(r"\d{4}", pkg)
+                and pkg not in ("0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512")
+            ):
+                continue
             extracted_val_str = pkg
             if pkg:
-                # Pass 0: exact string match
-                for e in entries:
-                    desc_clean = (e.value_description or "").strip().rstrip(",").strip()
-                    if desc_clean.casefold() == pkg.strip().casefold():
-                        matched_entry = e
+                def _norm_pkg_key(val: str) -> str:
+                    base = re.sub(r"\bpackage\b", "", (val or "").strip().rstrip(",").strip(), flags=re.I)
+                    return re.sub(r"[^A-Za-z0-9]", "", base).upper()
+
+                _prefer_2char_pkg = material_type in set(load_canonical_overrides().get("package_prefer_2char_types") or ())
+
+                def _pick_best_pkg_entry(cands: list[RuleEntry]) -> RuleEntry:
+                    """When rules.xlsx has duplicate descriptions (e.g. 'ZF)' vs 'ZF9' for LGA, 'Z' vs 'ZK' for TSSOP-8,
+                    'ZE1' vs 'V1' for 6-WDFN on ICS), prefer clean alphanumeric codes (and 2-char codes for configured types)."""
+                    if len(cands) == 1:
+                        return cands[0]
+                    return min(
+                        cands,
+                        key=lambda e: (
+                            0 if (e.value or "").strip().isalnum() else 1,
+                            0 if (len((e.value or "").strip()) >= 2 or (e.value or "").strip() == "0") else 1,
+                            (0 if len((e.value or "").strip()) == 2 else 1) if _prefer_2char_pkg else 0,
+                        ),
+                    )
+
+                pkg_norm = _norm_pkg_key(pkg)
+                # Pass 0a: exact case-insensitive string match (ignoring trailing comma)
+                exact_cands = [
+                    e for e in entries
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == pkg.casefold()
+                ]
+                if exact_cands:
+                    matched_entry = _pick_best_pkg_entry(exact_cands)
+                    status = "TAM EŞLEŞTİ"
+                # Pass 0b: exact hyphen/space/Package-normalized match (matches 'SOT-23' -> 'SOT23,' NOT 'SOT-23-8,'; '0603' -> '0603 Package,')
+                if not matched_entry and pkg_norm:
+                    norm_cands = [
+                        e for e in entries
+                        if not re.search(r"\b\d+x", e.value_description or "", re.I)
+                        and _norm_pkg_key(e.value_description or "") == pkg_norm
+                    ]
+                    if norm_cands:
+                        matched_entry = _pick_best_pkg_entry(norm_cands)
                         status = "TAM EŞLEŞTİ"
-                        break
-                # 1st pass: exact word boundary match avoiding array multipliers like 2x, 4x
+                # Pass 0c: Exposed-pad alias when bare package missing (e.g. MSOP-8 -> MSOP-8EP)
+                if not matched_entry and pkg_norm and not pkg_norm.endswith("EP"):
+                    ep_cands = [
+                        e for e in entries
+                        if _norm_pkg_key(e.value_description or "") == f"{pkg_norm}EP"
+                    ]
+                    if ep_cands:
+                        matched_entry = _pick_best_pkg_entry(ep_cands)
+                        status = "TAM EŞLEŞTİ"
+                # Pass 1: strict hyphen-aware boundary match (so 'SOT-23' NEVER matches 'SOT-23-8' or 'TSOT-23-8'!)
                 if not matched_entry:
+                    pkg_pat = rf"(?<![A-Za-z0-9\-]){re.escape(pkg)}(?![A-Za-z0-9\-])"
                     for e in entries:
                         desc = e.value_description or ""
                         if re.search(r"\b\d+x", desc, re.I):
                             continue
-                        if re.search(rf"\b{re.escape(pkg)}\b", desc, re.I):
+                        if re.search(pkg_pat, desc, re.I):
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
-                # 2nd pass: fallback
+                # Pass 1b: Reversed pin-count & family IC aliases (e.g. '24-QFN' <-> 'QFN-24', 'UFQFPN-32' <-> '32-UFQFN', 'SPDIP-28' -> 'DIP28', 'MAPBGA-289' -> '289-LFBGA')
                 if not matched_entry:
-                    for e in entries:
-                        desc_clean = re.sub(r"[^A-Za-z0-9]", "", e.value_description or "").upper()
-                        pkg_clean = re.sub(r"[^A-Za-z0-9]", "", pkg).upper()
-                        if pkg_clean and (pkg_clean in desc_clean or desc_clean == pkg_clean):
-                            matched_entry = e
+                    m_rev_a = re.fullmatch(r"([A-Za-z]+)-?(\d+)", pkg.strip())
+                    m_rev_b = re.fullmatch(r"(\d+)-([A-Za-z]+)", pkg.strip())
+                    alias_norms: list[str] = []
+                    if m_rev_a:
+                        fam_a, pin_a = m_rev_a.group(1).upper(), m_rev_a.group(2)
+                        alias_norms.append(f"{pin_a}{fam_a}")
+                        if fam_a == "UFQFPN":
+                            alias_norms.extend([f"{pin_a}UFQFN", f"UFQFN{pin_a}"])
+                        elif fam_a == "UFQFN":
+                            alias_norms.extend([f"{pin_a}UFQFPN", f"UFQFPN{pin_a}"])
+                        elif fam_a in ("SPDIP", "PDIP"):
+                            alias_norms.extend([f"DIP{pin_a}", f"{pin_a}DIP"])
+                    elif m_rev_b:
+                        pin_b, fam_b = m_rev_b.group(1), m_rev_b.group(2).upper()
+                        alias_norms.append(f"{fam_b}{pin_b}")
+                        if fam_b == "UFQFPN":
+                            alias_norms.extend([f"{pin_b}UFQFN", f"UFQFN{pin_b}"])
+                        elif fam_b == "UFQFN":
+                            alias_norms.extend([f"{pin_b}UFQFPN", f"UFQFPN{pin_b}"])
+                    for an in alias_norms:
+                        cands_a = [
+                            e for e in entries
+                            if not re.search(r"\b\d+x", e.value_description or "", re.I)
+                            and _norm_pkg_key(e.value_description or "") == an
+                        ]
+                        if cands_a:
+                            matched_entry = _pick_best_pkg_entry(cands_a)
                             status = "TAM EŞLEŞTİ"
                             break
+                    # Unique BGA ball-count match for vendor BGA variants (e.g. 'MAPBGA-289' -> '289-LFBGA')
+                    if not matched_entry and m_rev_a and m_rev_a.group(1).upper().endswith("BGA"):
+                        bga_pins = m_rev_a.group(2)
+                        bga_cands = [
+                            e for e in entries
+                            if re.fullmatch(rf"(?:{bga_pins}[A-Z]*BGA|[A-Z]*BGA{bga_pins})", _norm_pkg_key(e.value_description or ""))
+                        ]
+                        if len(bga_cands) == 1:
+                            matched_entry = bga_cands[0]
+                            status = "YAKIN EŞLEŞTİ"
+                # Pass 2: ICC Non-Standard fallback for custom/dimensional/unlisted SMD packages (e.g. 'SMD,18x25.5mm', 'LGA-6', 'PG-TSON-10')
+                if not matched_entry and material_type == "ICC":
+                    non_std = next(
+                        (e for e in entries if "non-standard" in (e.value_description or "").casefold()),
+                        None,
+                    )
+                    if non_std is not None:
+                        matched_entry = non_std
+                        status = "TAM EŞLEŞTİ" if pkg.casefold().strip() == "non-standard" else "YAKIN EŞLEŞTİ"
 
         # 3. VALUE
         elif attr_norm in ("value", "valuecapacitors", "valueresistors", "valueresistor", "valuecrystals"):
             if material_type == "CAP":
-                target_val = specs.get("capacitance_str", "")
+                target_val = str(specs.get("capacitance_str") or "").strip()
                 extracted_val_str = target_val
                 if target_val:
                     # Pass 1: exact string / unit match (e.g. '1000pF' in '1000pF,', '0.1uF' in '0.1uF,')
                     for e in entries:
                         desc = (e.value_description or "").strip().rstrip(",").strip().casefold()
-                        if desc == target_val.casefold().strip():
+                        if desc == target_val.casefold():
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
-                    # Pass 2: normalized numeric comparison
+                    # Pass 2: exact normalized numeric comparison (NO blind substring fallback!)
                     if not matched_entry:
-                        for e in entries:
-                            c_entry = _extract_capacitance(e.value_description.casefold())
-                            c_target = _extract_capacitance(target_val.casefold())
-                            if c_entry is not None and c_target is not None and c_entry == c_target:
-                                matched_entry = e
-                                status = "TAM EŞLEŞTİ"
-                                break
-                            elif target_val.casefold() in e.value_description.casefold():
-                                matched_entry = e
-                                status = "YAKIN EŞLEŞTİ"
-                                break
+                        c_target = _extract_capacitance(target_val.casefold())
+                        if c_target is not None:
+                            for e in entries:
+                                c_entry = _extract_capacitance((e.value_description or "").casefold())
+                                if c_entry is not None and c_entry == c_target:
+                                    matched_entry = e
+                                    status = "TAM EŞLEŞTİ"
+                                    break
 
             elif material_type == "RES":
-                target_val = specs.get("resistance_str", "")
+                target_val = str(specs.get("resistance_str") or "").strip()
                 extracted_val_str = target_val
                 if target_val:
+                    t_cf = target_val.rstrip(",").strip().casefold()
+                    # Pass 1: exact string match
                     for e in entries:
-                        r_entry = _extract_resistance(e.value_description.casefold())
-                        r_target = _extract_resistance(target_val.casefold())
-                        if r_entry is not None and r_target is not None and r_entry == r_target:
+                        desc = (e.value_description or "").strip().rstrip(",").strip().casefold()
+                        if desc == t_cf:
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
-                        elif target_val.casefold() in e.value_description.casefold():
-                            matched_entry = e
-                            status = "YAKIN EŞLEŞTİ"
-                            break
+                    # Pass 2: exact numeric equality with _normalize_mega (fixes 0R, 1k, 2k, 20k, 2.2M, 4.7M!)
+                    if not matched_entry:
+                        r_target = _extract_resistance(_normalize_mega(target_val).casefold())
+                        if r_target is not None:
+                            for e in entries:
+                                r_entry = _extract_resistance(_normalize_mega(e.value_description or "").casefold())
+                                if r_entry is not None and r_entry == r_target:
+                                    matched_entry = e
+                                    status = "TAM EŞLEŞTİ"
+                                    break
 
             elif material_type == "IND":
-                target_val = specs.get("inductance_str", "")
+                target_val = str(specs.get("inductance_str") or "").strip()
                 extracted_val_str = target_val
                 if target_val:
+                    t_cf = target_val.rstrip(",").strip().casefold()
                     for e in entries:
-                        i_entry = _extract_inductance(e.value_description.casefold())
-                        i_target = _extract_inductance(target_val.casefold())
-                        if i_entry is not None and i_target is not None and i_entry == i_target:
+                        if (e.value_description or "").strip().rstrip(",").strip().casefold() == t_cf:
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
-                        elif target_val.casefold() in e.value_description.casefold():
-                            matched_entry = e
-                            status = "YAKIN EŞLEŞTİ"
-                            break
+                    if not matched_entry:
+                        i_target = _extract_inductance(target_val.casefold())
+                        if i_target is not None:
+                            for e in entries:
+                                i_entry = _extract_inductance((e.value_description or "").casefold())
+                                if i_entry is not None and i_entry == i_target:
+                                    matched_entry = e
+                                    status = "TAM EŞLEŞTİ"
+                                    break
 
             elif material_type in ("TER", "POT"):
-                target_val = specs.get("resistance_str", "")
+                target_val = str(specs.get("resistance_str") or "").strip()
                 extracted_val_str = target_val
                 if target_val:
+                    t_cf = target_val.rstrip(",").strip().casefold()
                     for e in entries:
-                        r_entry = _extract_resistance(e.value_description.casefold())
-                        r_target = _extract_resistance(target_val.casefold())
-                        if r_entry is not None and r_target is not None and r_entry == r_target:
+                        if (e.value_description or "").strip().rstrip(",").strip().casefold() == t_cf:
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
-                        elif target_val.casefold() in e.value_description.casefold():
-                            matched_entry = e
-                            status = "YAKIN EŞLEŞTİ"
-                            break
+                    if not matched_entry:
+                        r_target = _extract_resistance(_normalize_mega(target_val).casefold())
+                        if r_target is not None:
+                            for e in entries:
+                                r_entry = _extract_resistance(_normalize_mega(e.value_description or "").casefold())
+                                if r_entry is not None and r_entry == r_target:
+                                    matched_entry = e
+                                    status = "TAM EŞLEŞTİ"
+                                    break
 
             elif material_type == "CRY":
                 target_val = specs.get("frequency_str", "") or specs.get("frequency", "") or specs.get("value", "")
@@ -3857,46 +5221,122 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                 target_val = specs.get("value_diode", "")
                 extracted_val_str = target_val
                 if target_val:
+                    t_cf = target_val.strip().rstrip(",").strip().casefold()
                     # Pass 1: exact match
                     for e in entries:
-                        if (e.value_description or "").strip().rstrip(",").strip().casefold() == target_val.strip().casefold():
+                        if (e.value_description or "").strip().rstrip(",").strip().casefold() == t_cf:
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
                     # Pass 2: word boundary match
                     if not matched_entry:
                         for e in entries:
-                            if re.search(rf"\b{re.escape(target_val.casefold())}\b", e.value_description.casefold()):
+                            if re.search(rf"\b{re.escape(t_cf)}\b", (e.value_description or "").casefold()):
                                 matched_entry = e
                                 status = "TAM EŞLEŞTİ"
                                 break
-                    # Pass 3: substring fallback
+                    # Pass 3: substring or base-stem fallback (choose longest rulebook match)
                     if not matched_entry:
+                        best_e = None
+                        best_len = 0
                         for e in entries:
-                            if target_val.casefold() in e.value_description.casefold():
-                                matched_entry = e
-                                status = "TAM EŞLEŞTİ"
-                                break
+                            d_cf = (e.value_description or "").strip().rstrip(",").strip().casefold()
+                            if not d_cf:
+                                continue
+                            if t_cf in d_cf or (len(d_cf) >= 4 and t_cf.startswith(d_cf)):
+                                if len(d_cf) > best_len:
+                                    best_e = e
+                                    best_len = len(d_cf)
+                        if best_e is not None:
+                            matched_entry = best_e
+                            status = "TAM EŞLEŞTİ"
 
             elif material_type in ("FET", "TRA"):
                 target_val = specs.get("value_fet" if material_type == "FET" else "value_tra", "")
                 extracted_val_str = target_val
                 if target_val:
+                    t_cf = target_val.strip().rstrip(",").strip().casefold()
                     for e in entries:
-                        if target_val.casefold() in e.value_description.casefold():
+                        if (e.value_description or "").strip().rstrip(",").strip().casefold() == t_cf:
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
+                    if not matched_entry:
+                        best_e = None
+                        best_len = 0
+                        for e in entries:
+                            d_cf = (e.value_description or "").strip().rstrip(",").strip().casefold()
+                            if not d_cf:
+                                continue
+                            if t_cf in d_cf or (len(d_cf) >= 4 and t_cf.startswith(d_cf)):
+                                if len(d_cf) > best_len:
+                                    best_e = e
+                                    best_len = len(d_cf)
+                        if best_e is not None:
+                            matched_entry = best_e
+                            status = "TAM EŞLEŞTİ"
 
             else:
                 target_val = specs.get("value_pn", "")
                 extracted_val_str = target_val
                 if target_val:
+                    t_cf = _tr_fold(target_val.strip().rstrip(",").strip())
+                    t_stripped = re.sub(r"\(r\)$", "", t_cf)
+                    t_stripped = re.sub(r"[-_]?(?:tr|reel)$", "", t_stripped)
+                    # Pass 1a: Exact match first (preserves STKNXTR -> A68 vs STKNX -> A67, AZ431AN-ATRE1 -> B75 vs AZ431AN -> B74)
                     for e in entries:
-                        if target_val.casefold() in e.value_description.casefold():
+                        d_cf = _tr_fold((e.value_description or "").strip().rstrip(",").strip())
+                        if d_cf and d_cf == t_cf:
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
+                    # Pass 1b: Reel-stripped, parenthetical, '#' packaging, REN-prefix & 'x' wildcard exact match
+                    if not matched_entry:
+                        from .providers import expand_mpn_parentheses
+
+                        alt_targets: list[str] = []
+                        if t_stripped and t_stripped != t_cf:
+                            alt_targets.append(t_stripped)
+                        for exp_v in expand_mpn_parentheses(target_val.strip()):
+                            ef = _tr_fold(exp_v.strip())
+                            if ef and ef not in alt_targets:
+                                alt_targets.append(ef)
+                        if t_cf.startswith("renupd"):
+                            alt_targets.append(t_cf[3:])
+                        t_hash_base = t_cf.split("#", 1)[0] if "#" in t_cf else ""
+                        for e in entries:
+                            d_raw = (e.value_description or "").strip().rstrip(",").strip()
+                            d_cf = _tr_fold(d_raw)
+                            if not d_cf:
+                                continue
+                            if d_cf in alt_targets:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
+                            if t_hash_base and "#" in d_cf and d_cf.split("#", 1)[0] == t_hash_base:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
+                            if "x" in d_raw and len(d_raw) == len(t_cf):
+                                pat_x = "^" + "".join("[a-z0-9]" if ch == "x" else re.escape(_tr_fold(ch)) for ch in d_raw) + "$"
+                                if re.match(pat_x, t_cf):
+                                    matched_entry = e
+                                    status = "TAM EŞLEŞTİ"
+                                    break
+                    if not matched_entry:
+                        best_e = None
+                        best_len = 0
+                        for e in entries:
+                            d_cf = _tr_fold((e.value_description or "").strip().rstrip(",").strip())
+                            if not d_cf:
+                                continue
+                            if t_cf in d_cf or (len(d_cf) >= 4 and t_cf.startswith(d_cf)):
+                                if len(d_cf) > best_len:
+                                    best_e = e
+                                    best_len = len(d_cf)
+                        if best_e is not None:
+                            matched_entry = best_e
+                            status = "TAM EŞLEŞTİ"
 
         # 4. VOLTAGE
         elif attr_norm == "voltage":
@@ -3913,27 +5353,36 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
 
         # 5. TOLERANCE
         elif attr_norm == "tolerance":
-            target_tol = specs.get("tolerance", "")
+            target_tol = str(specs.get("tolerance") or "").strip()
             extracted_val_str = target_tol
             if target_tol:
+                t_norm_str = target_tol.replace(" ", "").replace("+-", "±").rstrip(",").casefold()
+                # Pass 1: Exact normalized string match (handles ±0.1pF, ±0.25pF, ±0.5pF, Jumper, +80/-20%, %0.5)
                 for e in entries:
-                    t_entry = _extract_tolerance(e.value_description.casefold())
-                    t_target = _extract_tolerance(target_tol.casefold())
-                    if t_entry is not None and t_target is not None and t_entry == t_target:
+                    d_norm_str = (e.value_description or "").replace(" ", "").replace("+-", "±").rstrip(",").casefold()
+                    if d_norm_str and d_norm_str == t_norm_str:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
-                    # Check letter code or decimal representation (e.g. 0.01 for 1%, 0.1 for 10%)
-                    tol_num = re.search(r"(\d+)", target_tol)
-                    if tol_num and e.value_description:
-                        try:
-                            dec = float(e.value_description.strip(" ,%"))
-                            if dec < 1.0 and abs(dec * 100 - float(tol_num.group(1))) < 0.01:
-                                matched_entry = e
-                                status = "TAM EŞLEŞTİ"
-                                break
-                        except ValueError:
-                            pass
+                # Pass 2: Numeric percentage & decimal float representation (e.g. 0.01 for 1%, 0.005 for 0.5%)
+                if not matched_entry and "pf" not in t_norm_str and "jumper" not in t_norm_str:
+                    t_target = _extract_tolerance(target_tol.casefold())
+                    tol_num = re.search(r"(\d+(?:\.\d+)?)", target_tol)
+                    for e in entries:
+                        t_entry = _extract_tolerance((e.value_description or "").casefold())
+                        if t_entry is not None and t_target is not None and t_entry == t_target:
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
+                        if tol_num and e.value_description:
+                            try:
+                                dec = float(e.value_description.strip(" ,%"))
+                                if dec < 1.0 and abs(dec * 100.0 - float(tol_num.group(1))) < 0.01:
+                                    matched_entry = e
+                                    status = "TAM EŞLEŞTİ"
+                                    break
+                            except ValueError:
+                                pass
 
         # 6. COMPOSITION (e.g. Composition - Resistors)
         elif "composition" in attr_norm:
@@ -3998,14 +5447,24 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
 
         # 8. WATTAGE
         elif attr_norm == "wattage":
-            target_w = specs.get("wattage", "")
+            target_w = str(specs.get("wattage") or "").strip()
             extracted_val_str = target_w
             if target_w:
+                tw_cf = target_w.rstrip(",").casefold()
                 for e in entries:
-                    if target_w.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == tw_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    w_target = _parse_power_watts(target_w)
+                    if w_target is not None:
+                        for e in entries:
+                            w_entry = _parse_power_watts(e.value_description or "")
+                            if w_entry is not None and abs(w_entry - w_target) <= max(1e-6, 0.005 * w_target):
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
 
         # 9. TEMPERATURE
         elif attr_norm == "temperature":
@@ -4022,37 +5481,38 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
         elif attr_norm == "q":
             target_mfr = specs.get("manufacturer", "")
             target_mfr_code = specs.get("manufacturer_code", "")
-            if target_mfr and not target_mfr_code:
-                mfr_registry = rulebook.manufacturers if (rulebook and rulebook.manufacturers) else KNOWN_MANUFACTURERS
-                for kw, name, code in mfr_registry:
-                    if target_mfr.casefold() == name.casefold() or target_mfr.casefold() == kw.casefold():
-                        target_mfr_code = code
-                        break
+            mfr_registry = rulebook.manufacturers if (rulebook and rulebook.manufacturers) else KNOWN_MANUFACTURERS
+            if target_mfr:
+                alias_code = _SHORT_MFR_CODE_ALIASES.get(_tr_fold(target_mfr))
+                if alias_code:
+                    target_mfr_code = alias_code
+                elif not target_mfr_code:
+                    target_mfr_code = _resolve_manufacturer_code(target_mfr, rulebook)
             extracted_val_str = target_mfr
             if target_mfr or target_mfr_code:
                 # Pass 0: exact code and compatible description match (e.g. 'KLY' == 'KLY' with description 'Kinley')
                 if target_mfr_code:
                     for e in entries:
                         if target_mfr_code.upper() == e.value.strip().upper():
-                            if not target_mfr or target_mfr.casefold() in e.value_description.casefold() or e.value_description.strip().rstrip(",").casefold() in target_mfr.casefold():
+                            if not target_mfr or _tr_fold(target_mfr) in _tr_fold(e.value_description) or _tr_fold(e.value_description.strip().rstrip(",")) in _tr_fold(target_mfr):
                                 matched_entry = e
                                 status = "TAM EŞLEŞTİ"
                                 break
                 # Pass 1: exact description match (e.g. 'TE Connectivity' == 'TE Connectivity' or 'Samsung' == 'Samsung')
                 if not matched_entry and target_mfr:
                     for e in entries:
-                        if target_mfr.casefold() == e.value_description.strip().rstrip(",").casefold():
+                        if _tr_fold(target_mfr) == _tr_fold(e.value_description.strip().rstrip(",")):
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
                 # Pass 2: word boundary match (e.g. '\bTE Connectivity\b' or '\bSamsung\b')
                 if not matched_entry and target_mfr:
                     for e in entries:
-                        if re.search(rf"\b{re.escape(target_mfr)}\b", e.value_description, re.IGNORECASE):
+                        if re.search(rf"\b{re.escape(_tr_fold(target_mfr))}\b", _tr_fold(e.value_description)):
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
-                # Pass 3: exact code match (e.g. 'TC' == e.value or 'QA' == e.value)
+                # Pass 3: exact code match (e.g. 'TC' == e.value or 'FT' == e.value for FTDI)
                 if not matched_entry and target_mfr_code:
                     for e in entries:
                         if target_mfr_code.upper() == e.value.strip().upper():
@@ -4062,7 +5522,7 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                 # Pass 4: substring match ONLY if length >= 4 (to avoid 2-letter false matches like 'TE' matching 'Qualitek')
                 if not matched_entry and target_mfr and len(target_mfr) >= 4:
                     for e in entries:
-                        if target_mfr.casefold() in e.value_description.casefold():
+                        if _tr_fold(target_mfr) in _tr_fold(e.value_description):
                             matched_entry = e
                             status = "TAM EŞLEŞTİ"
                             break
@@ -4153,9 +5613,9 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
-                # 2. Pin count match (e.g. '2 pin', '3 pin')
+                # 2. Pin count match (e.g. '2 pin', '3 pin', or bare integer '4' from LLM/UI)
                 if not matched_entry:
-                    t_m = re.search(r"^(\d+)\s*pin", pn_val.strip().casefold())
+                    t_m = re.search(r"^(\d+)(?:\s*pin)?$", str(pn_val).strip().casefold())
                     target_pin_count = int(t_m.group(1)) if t_m else None
                     if target_pin_count is not None:
                         for e in entries:
@@ -4164,13 +5624,13 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                                 matched_entry = e
                                 status = "TAM EŞLEŞTİ"
                                 break
-                if not matched_entry and target_pin_count is not None:
-                    for e in entries:
-                        em = re.search(r"^(\d+)\s*pin", e.value_description.strip().casefold())
-                        if em and int(em.group(1)) == target_pin_count:
-                            matched_entry = e
-                            status = "TAM EŞLEŞTİ"
-                            break
+                    if not matched_entry and target_pin_count is not None:
+                        for e in entries:
+                            em = re.search(r"^(\d+)\s*pin", e.value_description.strip().casefold())
+                            if em and int(em.group(1)) == target_pin_count:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
         elif "angle" in attr_norm:
             ang = specs.get("angle", "")
             extracted_val_str = ang
@@ -4193,175 +5653,418 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
 
         # 12. DIODE TYPE
         elif "typediode" in attr_norm:
-            td = specs.get("type_diode", "")
+            td = str(specs.get("type_diode") or "").strip()
             extracted_val_str = td
             if td:
+                td_cf = td.rstrip(",").casefold()
                 for e in entries:
-                    if td.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == td_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    for e in entries:
+                        if td_cf in (e.value_description or "").casefold():
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
 
-        # 13. FET CHANNEL TYPE
+        # 13. FET CHANNEL TYPE (exact first so 'P Channel' NEVER hits 'N-P Channel'!)
         elif "fetchannel" in attr_norm:
-            fc = specs.get("fet_channel", "")
+            fc = str(specs.get("fet_channel") or "").strip()
             extracted_val_str = fc
             if fc:
+                fc_cf = re.sub(r"\s+", " ", fc.rstrip(",").strip().casefold())
                 for e in entries:
-                    if fc.casefold() in e.value_description.casefold():
+                    desc_cf = re.sub(r"\s+", " ", (e.value_description or "").strip().rstrip(",").strip().casefold())
+                    if desc_cf == fc_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
 
-        # 14. TRANSISTOR TYPE
+        # 14. TRANSISTOR TYPE (exact first so 'NPN'/'PNP' NEVER hit 'NPN/PNP'!)
         elif "typetransistor" in attr_norm:
-            tt = specs.get("tra_type", "")
+            tt = str(specs.get("tra_type") or "").strip()
             extracted_val_str = tt
             if tt:
+                tt_cf = tt.rstrip(",").strip().casefold()
                 for e in entries:
-                    if tt.casefold() == e.value_description.strip().casefold() or tt.casefold() in e.value_description.casefold():
+                    desc_cf = (e.value_description or "").strip().rstrip(",").strip().casefold()
+                    if desc_cf == tt_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
 
         # 15. REGULATOR ATTRIBUTES
         elif "typeregulator" in attr_norm:
-            tr = specs.get("type_regulator", "")
+            tr = str(specs.get("type_regulator") or "").strip()
             extracted_val_str = tr
             if tr:
+                tr_cf = tr.rstrip(",").strip().casefold()
                 for e in entries:
-                    if tr.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == tr_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    for e in entries:
+                        if tr_cf in (e.value_description or "").casefold():
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
         elif "regulatoroutputvoltage" in attr_norm:
-            rv = specs.get("regulator_voltage", "")
+            rv = str(specs.get("regulator_voltage") or "").strip()
             extracted_val_str = rv
             if rv:
+                rv_cf = rv.rstrip(",").strip().casefold()
                 for e in entries:
-                    if rv.casefold() in e.value_description.casefold() or e.value_description.strip().startswith(rv):
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == rv_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+                if not matched_entry:
+                    v_t = _parse_voltage_volts(rv)
+                    if v_t is not None:
+                        for e in entries:
+                            v_e = _parse_voltage_volts(e.value_description or "")
+                            if v_e is not None and abs(v_e - v_t) <= 1e-4:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
+        elif "regulatorcurrent" in attr_norm:
+            rc = str(specs.get("regulator_current") or specs.get("current") or "").strip()
+            extracted_val_str = rc
+            if rc:
+                rc_cf = rc.rstrip(",").strip().casefold()
+                for e in entries:
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == rc_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+                if not matched_entry:
+                    i_t = _parse_current_amps(rc)
+                    if i_t is not None:
+                        for e in entries:
+                            i_e = _parse_current_amps(e.value_description or "")
+                            if i_e is not None and abs(i_e - i_t) <= max(1e-6, 0.005 * i_t):
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
+
+        # 16. INDUCTOR SIZE (exact normalized + 3D/2D numeric & footprint matching)
+        elif "sizeinductor" in attr_norm:
+            si = str(specs.get("size_inductor") or "").strip()
+            extracted_val_str = si
+            if si:
+                def _norm_dim_str(s: str) -> str:
+                    s2 = (s or "").strip().rstrip(",").strip().lower()
+                    s2 = re.sub(r"\s+", "", s2).replace("×", "x").replace("*", "x")
+                    s2 = re.sub(r"mm$", "", s2)
+                    return s2
+
+                def _parse_dim_nums(s: str) -> tuple[bool, list[float]]:
+                    s2 = _norm_dim_str(s)
+                    is_round = s2.startswith("r")
+                    nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", s2)]
+                    return is_round, nums
+
+                si_norm = _norm_dim_str(si)
+                si_round, si_nums = _parse_dim_nums(si)
+
+                # Pass 1: exact normalized string match (ignoring spaces, 'mm', trailing comma)
+                for e in entries:
+                    e_norm = _norm_dim_str(e.value_description or "")
+                    if e_norm and e_norm == si_norm:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
 
-        # 16. INDUCTOR SIZE
-        elif "sizeinductor" in attr_norm:
-            si = specs.get("size_inductor", "")
-            extracted_val_str = si
-            if si:
+                # Pass 2: exact numeric match (same dimensionality, commutative L/W)
+                if not matched_entry and len(si_nums) >= 2:
+                    for e in entries:
+                        e_round, e_nums = _parse_dim_nums(e.value_description or "")
+                        if e_round != si_round or len(e_nums) != len(si_nums):
+                            continue
+                        if len(si_nums) == 3:
+                            lw_ok = (
+                                (abs(si_nums[0] - e_nums[0]) < 0.05 and abs(si_nums[1] - e_nums[1]) < 0.05)
+                                or (abs(si_nums[0] - e_nums[1]) < 0.05 and abs(si_nums[1] - e_nums[0]) < 0.05)
+                            )
+                            if lw_ok and abs(si_nums[2] - e_nums[2]) < 0.05:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
+                        elif len(si_nums) == 2:
+                            lw_ok = (
+                                (abs(si_nums[0] - e_nums[0]) < 0.05 and abs(si_nums[1] - e_nums[1]) < 0.05)
+                                or (abs(si_nums[0] - e_nums[1]) < 0.05 and abs(si_nums[1] - e_nums[0]) < 0.05)
+                            )
+                            if lw_ok:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
+
+                # Pass 3: 2D footprint (e.g. '4.1x4.1mm') -> exact LxW match on 3D rulebook entry ('4.1x4.1x3.1mm,')
+                #         or 3D (e.g. '12.5x12.5x6.0mm') -> exact/close LxW match on 2D rulebook entry ('12x12mm,')
+                if not matched_entry and len(si_nums) >= 2:
+                    exact_lw_cands: list[RuleEntry] = []
+                    close_cands: list[tuple[float, RuleEntry]] = []
+                    si_lw = sorted(si_nums[:2])
+                    for e in entries:
+                        e_round, e_nums = _parse_dim_nums(e.value_description or "")
+                        if e_round != si_round or len(e_nums) < 2:
+                            continue
+                        e_lw = sorted(e_nums[:2])
+                        d0 = abs(si_lw[0] - e_lw[0])
+                        d1 = abs(si_lw[1] - e_lw[1])
+                        if d0 < 0.05 and d1 < 0.05:
+                            # If both are 3D, check height compatibility too
+                            if len(si_nums) == 3 and len(e_nums) == 3:
+                                if abs(si_nums[2] - e_nums[2]) <= 0.3:
+                                    exact_lw_cands.append(e)
+                            else:
+                                exact_lw_cands.append(e)
+                        elif (
+                            d0 <= max(0.55, 0.06 * max(si_lw[0], e_lw[0]))
+                            and d1 <= max(0.55, 0.06 * max(si_lw[1], e_lw[1]))
+                        ):
+                            # For 3D vs 3D, require height close too so 12.5x12.5x6.0 matches 12x12mm (NOT 12x12x8mm!)
+                            if len(si_nums) == 3 and len(e_nums) == 3 and abs(si_nums[2] - e_nums[2]) > 0.6:
+                                continue
+                            err = d0 + d1 + (0.0 if len(e_nums) == 2 else 0.1)
+                            close_cands.append((err, e))
+                    if len(exact_lw_cands) == 1:
+                        matched_entry = exact_lw_cands[0]
+                        status = "TAM EŞLEŞTİ"
+                    elif exact_lw_cands:
+                        # Prefer 2D entry when 3D height doesn't match any 3D entry
+                        twod = [c for c in exact_lw_cands if len(_parse_dim_nums(c.value_description or "")[1]) == 2]
+                        matched_entry = twod[0] if twod else exact_lw_cands[0]
+                        status = "YAKIN EŞLEŞTİ"
+                    elif close_cands:
+                        close_cands.sort(key=lambda x: x[0])
+                        matched_entry = close_cands[0][1]
+                        status = "YAKIN EŞLEŞTİ"
+
+        # 16b. CAPACITOR LOAD LIFE & SIZE
+        elif "loadlife" in attr_norm:
+            ll = str(specs.get("load_life") or "").strip()
+            extracted_val_str = ll
+            if ll:
+                ll_cf = ll.rstrip(",").strip().casefold()
                 for e in entries:
-                    if si.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == ll_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+                if not matched_entry:
+                    m_lh = re.search(r"(\d+)\s*h", ll_cf)
+                    if m_lh:
+                        target_h = int(m_lh.group(1))
+                        best_h_cands: list[tuple[float, int, RuleEntry]] = []
+                        for e in entries:
+                            m_eh = re.search(r"(\d+)\s*h", (e.value_description or "").casefold())
+                            if m_eh:
+                                eh = int(m_eh.group(1))
+                                rel_err = abs(eh - target_h) / max(1, target_h)
+                                if rel_err <= 0.25:
+                                    # Prefer equal/lower safe rating on tie
+                                    best_h_cands.append((rel_err, 0 if eh <= target_h else 1, e))
+                        if best_h_cands:
+                            best_h_cands.sort(key=lambda x: (x[0], x[1]))
+                            matched_entry = best_h_cands[0][2]
+                            status = "YAKIN EŞLEŞTİ"
+        elif "sizecapacitor" in attr_norm:
+            sc = str(specs.get("size_cap") or "").strip()
+            extracted_val_str = sc
+            if sc:
+                sc_norm = re.sub(r"\s+", "", sc.rstrip(",").strip().lower()).replace("×", "x").replace("*", "x")
+                sc_bare = re.sub(r"^[rdl]", "", sc_norm)
+                for e in entries:
+                    e_norm = re.sub(r"\s+", "", (e.value_description or "").rstrip(",").strip().lower()).replace("×", "x").replace("*", "x")
+                    e_bare = re.sub(r"^[rdl]", "", e_norm)
+                    if e_norm and (e_norm == sc_norm or e_bare == sc_bare):
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
 
         # 17. LED COLOR
         elif "ledcolor" in attr_norm:
-            lc = specs.get("led_color", "")
+            lc = str(specs.get("led_color") or "").strip()
             extracted_val_str = lc
             if lc:
+                lc_cf = lc.rstrip(",").strip().casefold()
                 for e in entries:
-                    if lc.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == lc_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    for e in entries:
+                        if re.search(rf"(?<![a-z0-9]){re.escape(lc_cf)}(?![a-z0-9-])", (e.value_description or "").casefold()):
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
+                if not matched_entry:
+                    for e in entries:
+                        if lc_cf in (e.value_description or "").casefold():
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
 
         # 18. FUSE ATTRIBUTES
         elif "typefuse" in attr_norm:
-            tf = specs.get("type_fuse", "")
+            tf = str(specs.get("type_fuse") or "").strip()
             extracted_val_str = tf
             if tf:
+                tf_cf = tf.rstrip(",").strip().casefold()
                 for e in entries:
-                    if tf.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == tf_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    for e in entries:
+                        if tf_cf in (e.value_description or "").casefold():
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
         elif "fusecurrent" in attr_norm:
-            fc = specs.get("fuse_current", "")
+            fc = str(specs.get("fuse_current") or "").strip()
             extracted_val_str = fc
             if fc:
+                fc_cf = fc.rstrip(",").strip().casefold()
                 for e in entries:
-                    if fc.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == fc_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    i_t = _parse_current_amps(fc)
+                    if i_t is not None:
+                        for e in entries:
+                            i_e = _parse_current_amps(e.value_description or "")
+                            if i_e is not None and abs(i_e - i_t) <= max(1e-6, 0.005 * i_t):
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
 
         # 19. VARISTOR ATTRIBUTES
         elif "voltageac" in attr_norm:
-            vac = specs.get("voltage_ac", "")
+            vac = str(specs.get("voltage_ac") or "").strip()
             extracted_val_str = vac
             if vac:
+                vac_cf = vac.rstrip(",").strip().casefold()
                 for e in entries:
-                    if vac.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == vac_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    v_t = _parse_voltage_volts(vac)
+                    if v_t is not None:
+                        for e in entries:
+                            v_e = _parse_voltage_volts(e.value_description or "")
+                            if v_e is not None and abs(v_e - v_t) <= 1e-4:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
         elif "varistorsize" in attr_norm:
-            vs = specs.get("varistor_size", "")
+            vs = str(specs.get("varistor_size") or "").strip()
             extracted_val_str = vs
             if vs:
+                vs_cf = vs.rstrip(",").strip().casefold()
                 for e in entries:
-                    if vs.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == vs_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
 
         # 20. THERMISTOR TYPE
         elif "typethermistor" in attr_norm:
-            tt = specs.get("type_thermistor", "")
+            tt = str(specs.get("type_thermistor") or "").strip()
             extracted_val_str = tt
             if tt:
+                tt_cf = tt.rstrip(",").strip().casefold()
                 for e in entries:
-                    if tt.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == tt_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
 
         # 21. POT TURNS
         elif "potturn" in attr_norm:
-            pt = specs.get("pot_turns", "")
+            pt = str(specs.get("pot_turns") or "").strip()
             extracted_val_str = pt
             if pt:
                 for e in entries:
-                    if pt.casefold() in e.value_description.casefold():
+                    if pt.casefold() in (e.value_description or "").casefold():
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
 
         # 22. RELAY ATTRIBUTES
         elif "relaycoilvoltage" in attr_norm:
-            rcv = specs.get("relay_coil_voltage", "")
+            rcv = str(specs.get("relay_coil_voltage") or specs.get("voltage") or "").strip()
             extracted_val_str = rcv
             if rcv:
+                rcv_cf = rcv.rstrip(",").strip().casefold()
                 for e in entries:
-                    if rcv.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == rcv_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    v_t = _parse_voltage_volts(rcv)
+                    if v_t is not None:
+                        for e in entries:
+                            v_e = _parse_voltage_volts(e.value_description or "")
+                            if v_e is not None and abs(v_e - v_t) <= 1e-4:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
         elif "relaycontactvoltage" in attr_norm:
-            rcvolt = specs.get("relay_contact_voltage", "")
+            rcvolt = str(specs.get("relay_contact_voltage") or specs.get("voltage_ac") or "").strip()
             extracted_val_str = rcvolt
             if rcvolt:
+                v_t = _parse_voltage_volts(rcvolt)
                 for e in entries:
-                    if rcvolt.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == rcvolt.casefold():
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                    if v_t is not None:
+                        v_e = _parse_voltage_volts(e.value_description or "")
+                        if v_e is not None and abs(v_e - v_t) <= 1e-4:
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
         elif "relaycontactcurrent" in attr_norm:
-            rci = specs.get("relay_contact_current", "")
+            rci = str(specs.get("relay_contact_current") or specs.get("current") or "").strip()
             extracted_val_str = rci
             if rci:
+                rci_cf = rci.rstrip(",").strip().casefold()
                 for e in entries:
-                    if rci.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == rci_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+                if not matched_entry:
+                    i_t = _parse_current_amps(rci)
+                    if i_t is not None:
+                        for e in entries:
+                            i_e = _parse_current_amps(e.value_description or "")
+                            if i_e is not None and abs(i_e - i_t) <= max(1e-6, 0.005 * i_t):
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
         elif "relaycontacttype" in attr_norm:
-            rct = specs.get("relay_contact_type", "")
+            rct = str(specs.get("relay_contact_type") or "").strip()
             extracted_val_str = rct
             if rct:
+                rct_cf = rct.rstrip(",").strip().casefold()
                 for e in entries:
-                    if rct.casefold() == e.value_description.strip().casefold() or rct.casefold() in e.value_description.casefold():
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == rct_cf:
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
@@ -4459,13 +6162,26 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                         break
         elif "typetransformer" in attr_norm:
             ttrf = specs.get("type_transformer", "")
-            extracted_val_str = ttrf
-            if ttrf:
+            extracted_val_str = "" if ttrf == "__NONE__" else ttrf
+            if ttrf == "__NONE__":
                 for e in entries:
-                    if ttrf.casefold() in e.value_description.casefold():
+                    if str(e.value or "").strip() == "0":
                         matched_entry = e
                         status = "TAM EŞLEŞTİ"
                         break
+            elif ttrf:
+                ttrf_cf = ttrf.strip().rstrip(",").casefold()
+                for e in entries:
+                    if (e.value_description or "").strip().rstrip(",").casefold() == ttrf_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+                if not matched_entry:
+                    for e in entries:
+                        if ttrf_cf in (e.value_description or "").casefold():
+                            matched_entry = e
+                            status = "TAM EŞLEŞTİ"
+                            break
         elif "typeantenna" in attr_norm:
             ta = specs.get("type_antenna", "")
             extracted_val_str = ta
@@ -4513,10 +6229,134 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                         break
 
 
+        # 24b. ICC TYPE INTERFACE (Attr 86: Blue+Wifi Trans. Module, RF Transciever, RS485 Transceiver, PMIC, etc.)
+        elif "typeinterface" in attr_norm:
+            ti = str(specs.get("type_interface") or "").strip()
+            extracted_val_str = ti
+            if ti:
+                ti_norm = _tr_fold(ti.rstrip(",").strip()).replace("transceiver", "transciever")
+                # Pass 1: exact match (typo-tolerant for transceiver/transciever)
+                for e in entries:
+                    d_norm = _tr_fold((e.value_description or "").strip().rstrip(",").strip()).replace("transceiver", "transciever")
+                    if d_norm and d_norm == ti_norm:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+                # Pass 2: rulebook/semantic normalization fallback if LLM returned a near-synonym (e.g. "WiFi + Bluetooth Module")
+                if not matched_entry:
+                    from .providers import extract_icc_type_interface
+
+                    canon_ti = extract_icc_type_interface(ti, rulebook=rulebook)
+                    if canon_ti:
+                        c_norm = _tr_fold(canon_ti.rstrip(",").strip()).replace("transceiver", "transciever")
+                        for e in entries:
+                            d_norm = _tr_fold((e.value_description or "").strip().rstrip(",").strip()).replace("transceiver", "transciever")
+                            if d_norm and d_norm == c_norm:
+                                matched_entry = e
+                                status = "TAM EŞLEŞTİ"
+                                break
+
+        # 24c. ICM / ICD / ICB / FLT / ENC / SPK / LED-CCT SCHEMA MATCHERS
+        elif attr_norm == "sizememory":
+            sm = str(specs.get("size_memory") or "").strip()
+            extracted_val_str = sm
+            if sm:
+                sm_cf = sm.rstrip(",").strip().casefold()
+                for e in entries:
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == sm_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif "typesesmotorled" in attr_norm:
+            td = str(specs.get("type_driver") or "").strip()
+            extracted_val_str = td
+            if td:
+                td_f = _tr_fold(td.rstrip(",").strip())
+                for e in entries:
+                    if _tr_fold((e.value_description or "").strip().rstrip(",").strip()) == td_f:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif "typebataryayonetim" in attr_norm:
+            tb = str(specs.get("type_battery_ic") or "").strip()
+            extracted_val_str = tb
+            if tb:
+                tb_f = _tr_fold(tb.rstrip(",").strip())
+                for e in entries:
+                    if _tr_fold((e.value_description or "").strip().rstrip(",").strip()) == tb_f:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif attr_norm == "filtertype":
+            ft = str(specs.get("filter_type") or "").strip()
+            extracted_val_str = ft
+            if ft:
+                ft_cf = ft.rstrip(",").strip().casefold()
+                for e in entries:
+                    if ft_cf in (e.value_description or "").strip().rstrip(",").strip().casefold():
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif "encoderresolution" in attr_norm:
+            er = str(specs.get("encoder_resolution") or "").strip()
+            extracted_val_str = er
+            if er:
+                er_cf = er.rstrip(",").strip().casefold()
+                for e in entries:
+                    if er_cf in (e.value_description or "").strip().rstrip(",").strip().casefold():
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif attr_norm == "impedancespeaker":
+            is_val = str(specs.get("impedance_speaker") or "").strip()
+            extracted_val_str = is_val
+            if is_val:
+                is_cf = is_val.rstrip(",").strip().casefold()
+                for e in entries:
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == is_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif attr_norm == "soundlevelspeaker":
+            sl = str(specs.get("sound_level_speaker") or "").strip()
+            extracted_val_str = sl
+            if sl:
+                sl_cf = sl.rstrip(",").strip().casefold()
+                for e in entries:
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == sl_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif attr_norm == "sizespeaker":
+            szs = str(specs.get("size_speaker") or "").strip()
+            extracted_val_str = szs
+            if szs:
+                szs_cf = szs.rstrip(",").strip().casefold()
+                for e in entries:
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == szs_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+        elif attr_norm == "seriallednumber":
+            cct = str(specs.get("color_temp") or "").strip()
+            extracted_val_str = cct
+            if cct:
+                cct_cf = cct.rstrip(",").strip().casefold()
+                for e in entries:
+                    if (e.value_description or "").strip().rstrip(",").strip().casefold() == cct_cf:
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+            else:
+                for e in entries:
+                    if not (e.value_description or "").strip() and (e.value or "").strip():
+                        matched_entry = e
+                        status = "TAM EŞLEŞTİ"
+                        break
+
         # 25. UNIVERSAL SEMANTIC MATCHER
-        # Grounded semantic matching for any unhandled attribute sort (e.g. Type Display, Color Display LED,
-        # Special Definition - Display, or future attributes not caught by dedicated branches)
-        if not matched_entry and attr_norm not in ("mounting", "package", "value", "voltage", "tolerance", "q"):
+        # Grounded semantic matching for any unhandled attribute sort (only accepts genuine matches; never pollutes extracted_val_str on miss)
+        if not matched_entry and attr_norm not in ("mounting", "package", "value", "voltage", "tolerance", "q", "ferritetypes") and "typeinterface" not in attr_norm:
             candidates = _find_candidate_specs_for_attribute(attr_norm, attr_display_name, specs, entries)
             for spec_key, cand_val in candidates:
                 val_cand_str = str(cand_val).strip()
@@ -4526,27 +6366,22 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                     extracted_val_str = val_cand_str
                     status = match_status
                     break
-            if not matched_entry and candidates and not extracted_val_str:
-                extracted_val_str = str(candidates[0][1]).strip()
 
         if matched_entry:
             raw_code_val = matched_entry.value or ""
-            if material_type == "CON" and attr_norm == "pinnumber":
-                # In DEKA ERP for connectors, numeric pin count is standardized to 2 digits (e.g. 01..09, 10..99, 0A..0Z)
-                if raw_code_val.isdigit() and len(raw_code_val) == 1:
-                    raw_code_val = f"0{raw_code_val}"
-            elif material_type == "ADP" and attr_norm in ("voltageadapterinput", "currentadapteroutput"):
-                # In DEKA ERP for adapters, input voltage (0 -> 00) and output current (0 -> 00, 1 -> 01) are standardized to 2 digits
-                if raw_code_val.isdigit() and len(raw_code_val) == 1:
-                    raw_code_val = f"0{raw_code_val}"
-            elif material_type == "BUZ" and attr_norm in ("buzzerfrequency", "soundlevelbuzzer", "buzzersize"):
-                # In DEKA ERP for buzzers, frequency, sound level, and size are standardized to 2 digits (e.g. 03, 07)
-                if str(raw_code_val).isdigit() and len(str(raw_code_val)) == 1:
-                    raw_code_val = f"0{raw_code_val}"
-            elif material_type == "DSP" and attr_norm == "specialdefinitiondisplay":
-                # In DEKA ERP for displays, special definition is a 2-char code (e.g. AA, BA, BC, BE, BF, BH, FE, FC, 00)
-                if raw_code_val == "0":
-                    raw_code_val = "00"
+            if not raw_code_val:
+                recovered = recover_blank_rule_value(attr_norm, matched_entry.value_description or "")
+                if recovered:
+                    raw_code_val = recovered
+            if attr_norm in ("package", "packagecapacitor", "packageinductor") and raw_code_val == "0":
+                # In DEKA rules.xlsx, Package 'Non-Standard,' is stored as integer 0 in General-formatted cells,
+                # whereas ERP codes with 2+ char package slots (e.g. ICC -> ICCS000MA19-ES) require 2-digit '00'.
+                if "non-standard" in (matched_entry.value_description or "").casefold():
+                    has_2plus_codes = any(len(str(x.value or "").strip()) >= 2 for x in entries)
+                    if has_2plus_codes:
+                        raw_code_val = "00"
+            else:
+                raw_code_val = apply_zero_pad(material_type, attr_norm, str(raw_code_val))
             code_val = (matched_entry.prefix or "") + raw_code_val
             mappings.append(PropertyMapping(
                 attribute_name=attr_display_name,
@@ -4581,9 +6416,16 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                 erp_code="—",
                 prefix="",
                 status="SÖZLÜKTE YOK",
+                code_offset=sum(map(len, code_tokens)),
             ))
         else:
             # Attribute is in the ERP dictionary schema for this material type, but not specified in datasheet.
+            # Non-EIA power inductors identify dimensions via Size Inductor, not Package
+            if material_type == "IND" and attr_norm == "package" and specs.get("size_inductor"):
+                continue
+            # Non-electrolytic capacitors (e.g. Tantalum, Film, Ceramic) do not require Electrolytic Load Life / Size
+            if material_type == "CAP" and not is_electrolytic and any(k in attr_norm for k in ("loadlife", "sizecapacitor", "pitch")):
+                continue
             # Only include if it is a CORE essential attribute for this material type (e.g. resistance, voltage, package)
             core_attrs = CORE_ATTRIBUTES_BY_TYPE.get(material_type, {"mounting", "package", "value", "q"})
             if attr_norm in core_attrs:
@@ -4597,7 +6439,7 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
                     status="BULUNAMADI",
                 ))
 
-    suggested_desc = " ".join(description_tokens).strip()
+    suggested_desc = " ".join(description_tokens).strip().rstrip(" ,").strip()
     if specs.get("is_catalog"):
         suggested_desc = f"{suggested_desc} [Katalog Dokümanı - Tam MPN Belirtiniz]".strip()
 
@@ -4607,6 +6449,10 @@ def map_specs_to_erp(rulebook: RuleBook, material_type: str, specs: dict[str, An
     else:
         suggested_code = (material_type + "".join(code_tokens)).strip() if code_tokens else ""
 
+    if not first_token.startswith(material_type):
+        for mapping in mappings:
+            if mapping.code_offset is not None:
+                mapping.code_offset += len(material_type)
     return mappings, suggested_desc, suggested_code
 
 
@@ -4687,6 +6533,16 @@ def build_rich_description(material_type: str, specs: dict[str, Any], text: str 
             tokens.append(specs["tolerance"])
         if specs.get("temperature"):
             tokens.append(specs["temperature"])
+        if specs.get("load_life"):
+            tokens.append(specs["load_life"])
+        if specs.get("size_cap"):
+            tokens.append(specs["size_cap"])
+        if specs.get("pitch"):
+            tokens.append(f"Pitch {specs['pitch']}")
+        if specs.get("esr"):
+            tokens.append(f"ESR {specs['esr']}")
+        if specs.get("ripple_current"):
+            tokens.append(specs["ripple_current"])
         if specs.get("special_def"):
             tokens.append(specs["special_def"])
         if specs.get("special_def_2") and specs["special_def_2"] != specs.get("special_def"):
@@ -4703,6 +6559,7 @@ def build_rich_description(material_type: str, specs: dict[str, Any], text: str 
         t_dio = specs.get("type_diode", "Schottky")
         volt = specs.get("voltage", "")
         curr = specs.get("current", "")
+        watt_d = specs.get("wattage", "")
         sp_def = specs.get("special_def") or ""
         if sp_def in ("General", "Standard", "None", "Standart"):
             sp_def = ""
@@ -4713,6 +6570,8 @@ def build_rich_description(material_type: str, specs: dict[str, Any], text: str 
             tokens.append(volt)
         if curr:
             tokens.append(curr)
+        elif watt_d:
+            tokens.append(watt_d)
         if sp_def:
             tokens.append(sp_def)
             if val:
@@ -4773,14 +6632,70 @@ def build_rich_description(material_type: str, specs: dict[str, Any], text: str 
         return ", ".join(tokens)
 
     elif material_type == "IND":
-        # e.g.: Power Inductor, 10uH 1.5A, SMD, Coilcraft
-        tokens = ["Power Inductor"]
+        # e.g.: SMD Power Inductor, 10uH, ±20%, 3.05A, 100.8mΩ, 4.1x4.1x3.1mm, Automotive, Wurth
+        mount = str(specs.get("mounting") or "").strip()
+        pkg_raw = str(specs.get("package") or "").strip()
+        is_th_radial = mount == "TH" and (
+            pkg_raw == "Radial" or str(specs.get("size_inductor") or "").startswith("R")
+        )
+        lead = "TH Radial" if is_th_radial else (f"{mount} Power Inductor".strip() if mount else "Power Inductor")
+        tokens = [lead]
+        if specs.get("pitch") and is_th_radial:
+            tokens.append(str(specs["pitch"]).strip())
         if specs.get("inductance_str"):
-            tokens.append(specs["inductance_str"])
+            tokens.append(str(specs["inductance_str"]).strip())
+        if specs.get("tolerance"):
+            tol_s = str(specs["tolerance"]).strip()
+            tokens.append(tol_s)
+        if specs.get("current"):
+            tokens.append(str(specs["current"]).strip())
+        if specs.get("isat") and str(specs["isat"]).strip() != str(specs.get("current") or "").strip():
+            tokens.append(f"Isat {str(specs['isat']).strip()}")
+        if specs.get("dcr"):
+            tokens.append(str(specs["dcr"]).strip())
         if specs.get("size_inductor"):
-            tokens.append(specs["size_inductor"])
-        if specs.get("package"):
-            tokens.append(specs["package"])
+            sz_s = str(specs["size_inductor"]).strip()
+            tokens.append(sz_s)
+            sz_nums = re.findall(r"\d+(?:\.\d+)?", sz_s)
+            if len(sz_nums) >= 3:
+                try:
+                    h_val = float(sz_nums[2])
+                    h_tag = f"H{int(h_val) if h_val.is_integer() else h_val:g}mm"
+                    tokens.append(h_tag)
+                except ValueError:
+                    pass
+        if specs.get("pitch") and not is_th_radial:
+            tokens.append(str(specs["pitch"]).strip())
+        is_molded_dim_pkg = (
+            bool(specs.get("size_inductor"))
+            and re.fullmatch(r"\d{4}", pkg_raw)
+            and pkg_raw not in ("0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512")
+        )
+        if pkg_raw and not is_molded_dim_pkg and not (is_th_radial and pkg_raw == "Radial") and pkg_raw not in tokens:
+            tokens.append(pkg_raw)
+        sp_def = str(specs.get("special_def") or "").strip()
+        if sp_def and sp_def not in ("General", "Standard", "Standart", "None"):
+            tokens.append(sp_def)
+        if mfr:
+            tokens.append(mfr)
+        return ", ".join(tokens)
+
+    elif material_type == "LED":
+        mount = str(specs.get("mounting") or "SMD").strip()
+        pkg = str(specs.get("package") or "").strip()
+        tokens = [f"{mount} LED".strip()]
+        if specs.get("led_color"):
+            tokens.append(str(specs["led_color"]).strip())
+        if specs.get("wavelength"):
+            tokens.append(str(specs["wavelength"]).strip())
+        if pkg:
+            tokens.append(pkg)
+        if specs.get("forward_voltage") or specs.get("voltage"):
+            tokens.append(str(specs.get("forward_voltage") or specs.get("voltage")).strip())
+        if specs.get("current"):
+            tokens.append(str(specs["current"]).strip())
+        if specs.get("wattage"):
+            tokens.append(str(specs["wattage"]).strip())
         if mfr:
             tokens.append(mfr)
         return ", ".join(tokens)
@@ -4807,28 +6722,6 @@ def build_rich_description(material_type: str, specs: dict[str, Any], text: str 
             tokens.append(mfr)
         if not tokens:
             tokens.append("Quartz Crystal")
-        return ", ".join(tokens)
-
-    elif material_type == "BUZ":
-        # e.g.: Magnetic Buzzer, SMD, 3V, 4kHz, 75dB, FUET
-        struct = "Buzzer"
-        if "piezo" in text_lower:
-            struct = "Piezo Buzzer"
-        elif "magnetic" in text_lower or "electromagnetic" in text_lower:
-            struct = "Magnetic Buzzer"
-        tokens = [struct]
-        if specs.get("mounting"):
-            tokens.append(specs["mounting"])
-        if specs.get("buzzer_voltage"):
-            tokens.append(specs["buzzer_voltage"])
-        if specs.get("buzzer_frequency"):
-            tokens.append(specs["buzzer_frequency"])
-        if specs.get("sound_level"):
-            tokens.append(specs["sound_level"])
-        if specs.get("buzzer_size"):
-            tokens.append(specs["buzzer_size"])
-        if mfr:
-            tokens.append(mfr)
         return ", ".join(tokens)
 
     elif material_type == "VAR":
@@ -4898,6 +6791,69 @@ def build_rich_description(material_type: str, specs: dict[str, Any], text: str 
             tokens.append(mfr)
         return ", ".join(tokens)
 
+    elif material_type in (
+        "ICC", "ICS", "ICR", "MCU", "ICM", "ICL", "ICD", "ICB",
+        "AMP", "FET", "TRA", "TRI", "SCR", "OPT", "REL", "FUS",
+        "TER", "FER", "SWT",
+    ):
+        mat_name = MATERIAL_TYPE_NAMES.get(material_type, material_type)
+        tokens = [mat_name]
+        val = (
+            specs.get("value_pn")
+            or specs.get("value_fet")
+            or specs.get("value_tra")
+            or specs.get("value_diode")
+            or specs.get("part_number")
+        )
+        if val:
+            tokens.append(str(val))
+        pkg = specs.get("package")
+        mnt = specs.get("mounting")
+        if pkg and mnt:
+            tokens.append(f"{pkg} {mnt}")
+        elif pkg or mnt:
+            tokens.append(str(pkg or mnt))
+        for key in (
+            "fet_channel",
+            "tra_type",
+            "type_regulator",
+            "regulator_voltage",
+            "regulator_current",
+            "type_thermistor",
+            "type_fuse",
+            "type_switch",
+            "switch_characteristic",
+            "type_interface",
+            "impedance",
+            "inductance_str",
+            "resistance_str",
+            "core_bits",
+            "frequency_str",
+            "voltage",
+            "voltage_ac",
+            "supply_voltage",
+            "isolation_voltage",
+            "current",
+            "fuse_current",
+            "wattage",
+            "rds_on",
+            "dcr",
+            "tolerance",
+            "relay_coil_voltage",
+            "relay_contact_voltage",
+            "relay_contact_current",
+            "special_def",
+        ):
+            v_item = specs.get(key)
+            v_s = str(v_item).strip() if v_item is not None else ""
+            if key == "special_def" and v_s in ("General", "Standard", "Standart", "None"):
+                continue
+            if v_s and v_s not in tokens:
+                tokens.append(v_s)
+        if mfr and mfr not in tokens:
+            tokens.append(mfr)
+        return ", ".join(tokens)
+
     # General fallback
     mat_name = MATERIAL_TYPE_NAMES.get(material_type, material_type)
     tokens = [mat_name]
@@ -4913,31 +6869,239 @@ CRITICAL_SPECS_BY_MATERIAL_TYPE: dict[str, tuple[str, ...]] = {
     "CON": ("pitch", "pin_number"),
     "RES": ("resistance_str",),
     "CAP": ("capacitance_str", "capacitance_pf"),
-    "IND": ("inductance_str",),
+    "IND": ("inductance_str", "package", "size_inductor"),
+    "FER": ("package", "impedance"),
     "DIO": ("voltage", "current"),
-    "TRA": ("tra_type", "value_tra", "package"),
+    "FET": ("package", "fet_channel", "voltage", "current"),
+    "TRA": ("tra_type", "package", "voltage", "current"),
     "CRY": ("frequency_str",),
-    "DSP": ("type_display", "color"),
-    "FUS": ("type_fuse", "fuse_current", "package"),
+    "DSP": ("type_display", "color", "digits"),
+    "FUS": ("fuse_current", "type_fuse", "package"),
     "REL": ("relay_coil_voltage", "relay_contact_current", "package"),
-    "SWT": ("switch_characteristic", "package"),
+    "SWT": ("switch_characteristic", "type_switch", "package"),
     "ADP": ("voltage_output", "current_output", "voltage_adapter_output", "current_adapter_output", "type_adaptor"),
-    "ANT": ("mounting", "type_antenna"),
+    "ANT": ("type_antenna", "protocol", "mating_connector", "cable"),
     "BAH": ("type_battery_holder",),
-    "VAR": ("voltage",),
-    "TER": ("resistance_str",),
+    "BUZ": ("buzzer_voltage", "buzzer_frequency", "sound_level"),
+    "VAR": ("voltage", "voltage_ac", "varistor_size"),
+    "TER": ("resistance_str", "type_thermistor", "package"),
+    "AMP": ("package",),
+    "ICC": ("package", "type_interface"),
+    "ICS": ("package",),
+    "ICR": ("package", "regulator_voltage", "type_regulator"),
+    "MCU": ("package",),
+    "ICM": ("package",),
+    "ICL": ("package",),
+    "ICD": ("package",),
+    "ICB": ("package",),
+    "OPT": ("package",),
+    "TRI": ("package",),
+    "SCR": ("package",),
+    "TRF": ("type_transformer",),
+    "LDR": ("package", "pitch"),
+    "FLT": ("package", "filter_type"),
+    "LED": ("package", "led_color"),
+    "POT": ("resistance_str", "pot_turns"),
+    "MIC": ("voltage",),
+    "SPK": ("impedance_speaker", "sound_level_speaker"),
+    "ENC": ("encoder_resolution",),
 }
 
+_ECHO_OR_META_SPEC_KEYS = frozenset({
+    "mounting",
+    "value_pn",
+    "value_diode",
+    "value_fet",
+    "value_tra",
+    "part_number",
+    "is_catalog",
+    "serial_counter",
+    "datasheet_url",
+    "material_type",
+})
 
-def is_critical_spec_missing(mat_type: str, specs: dict[str, Any], is_text_empty: bool = False) -> bool:
-    """Determine whether critical specs are missing, triggering Vision LLM fusion if available."""
+
+def is_critical_spec_missing(
+    mat_type: str,
+    specs: dict[str, Any],
+    is_text_empty: bool = False,
+    *,
+    strict: bool = False,
+) -> bool:
+    """Determine whether critical specs are missing.
+
+    - ``strict=False`` (default): PDF/Vision fallback check — returns True if
+      material type is unknown, text is empty, or none of the material's
+      primary real technical specs exist (ignoring echo-only keys like
+      ``value_pn`` or ``mounting``).
+    - ``strict=True``: 4-tier MPN waterfall & auto-cache completeness gate —
+      requires the core technical spec pair (e.g. ``pitch`` + ``pin_number``
+      for connectors, ``resistance_str`` + ``package``/``wattage`` for
+      resistors, ``package`` for ICs/semiconductors).
+    """
     if is_text_empty or mat_type == "BİLİNMİYOR" or not mat_type:
         return True
+
+    def _has(k: str) -> bool:
+        v = specs.get(k)
+        return v is not None and str(v).strip() not in ("", "—", "Belirtilmemiş")
+
+    if strict:
+        if mat_type == "RES":
+            return not (_has("resistance_str") and (_has("package") or _has("wattage")))
+        if mat_type == "CAP":
+            return not ((_has("capacitance_str") or _has("capacitance_pf")) and (_has("package") or _has("voltage")))
+        if mat_type == "CON":
+            if specs.get("type_connector") in CARD_OR_INTERFACE_CONNECTORS:
+                return not (_has("pin_number") or _has("mounting") or _has("style"))
+            return not (_has("pitch") and _has("pin_number"))
+        if mat_type == "DIO":
+            return not (_has("package") and (_has("voltage") or _has("current") or _has("type_diode")))
+        if mat_type == "FET":
+            return not (_has("package") and (_has("fet_channel") or _has("voltage") or _has("current")))
+        if mat_type == "TRA":
+            return not (_has("package") and (_has("tra_type") or _has("voltage") or _has("current")))
+        if mat_type == "ICR":
+            return not (_has("package") and (_has("type_regulator") or _has("regulator_voltage") or _has("voltage") or _has("regulator_current")))
+        if mat_type == "IND":
+            return not (_has("inductance_str") and (_has("package") or _has("size_inductor")))
+        if mat_type == "FER":
+            return not (_has("package") and (_has("impedance") or _has("resistance_str") or _has("current") or _has("mounting")))
+        if mat_type == "FUS":
+            return not (_has("fuse_current") and (_has("package") or _has("type_fuse")))
+        if mat_type == "REL":
+            return not (_has("relay_coil_voltage") and (_has("relay_contact_current") or _has("package") or _has("mounting")))
+        if mat_type == "CRY":
+            return not (_has("frequency_str") and (_has("package") or _has("load_capacitance") or _has("mounting")))
+        if mat_type == "VAR":
+            return not ((_has("voltage_ac") or _has("voltage")) and (_has("varistor_size") or _has("package")))
+        if mat_type == "TER":
+            return not (_has("resistance_str") and (_has("package") or _has("type_thermistor")))
+        if mat_type == "ADP":
+            return not ((_has("voltage_output") or _has("voltage_adapter_output")) and (_has("current_output") or _has("current_adapter_output")))
+        if mat_type == "DSP":
+            return not (_has("type_display") and (_has("color") or _has("digits") or _has("special_def_display")))
+        if mat_type == "BUZ":
+            return not ((_has("buzzer_voltage") or _has("buzzer_frequency")) and (_has("mounting") or _has("sound_level") or _has("buzzer_size") or _has("buzzer_dimensions")))
+        if mat_type == "SWT":
+            return not ((_has("switch_characteristic") or _has("type_switch")) and (_has("package") or _has("mounting")))
+        if mat_type in ("AMP", "ICC", "ICS", "MCU", "ICM", "ICL", "ICD", "ICB", "OPT", "TRI", "SCR"):
+            return not _has("package")
+
     req = CRITICAL_SPECS_BY_MATERIAL_TYPE.get(mat_type)
     if req:
-        return not any(specs.get(k) for k in req)
+        return not any(_has(k) for k in req)
+
     # General fallback for any other material type
-    return not specs.get("package") and len(specs) <= 2
+    non_meta = {k: v for k, v in specs.items() if k not in _ECHO_OR_META_SPEC_KEYS and _has(k)}
+    return not _has("package") and not non_meta
+
+
+def _pn_has_core_specs(mat_type: str, pn_specs: dict[str, Any]) -> bool:
+    """Return True if deterministic MPN decoding alone resolved the core technical specs."""
+    if not mat_type or mat_type == "BİLİNMİYOR" or not pn_specs:
+        return False
+    if mat_type == "RES":
+        return bool(pn_specs.get("resistance_str") and pn_specs.get("package"))
+    if mat_type == "CAP":
+        return bool((pn_specs.get("capacitance_str") or pn_specs.get("capacitance_pf")) and pn_specs.get("package"))
+    if mat_type == "CON":
+        return bool(pn_specs.get("pitch") and pn_specs.get("pin_number"))
+    if mat_type == "DSP":
+        return bool(pn_specs.get("digits") and pn_specs.get("polarity"))
+    if mat_type == "ADP":
+        return bool(pn_specs.get("voltage_adapter_output") and pn_specs.get("current_adapter_output"))
+    if mat_type == "BUZ":
+        return bool(pn_specs.get("buzzer_frequency") and pn_specs.get("buzzer_voltage"))
+    if mat_type == "DIO":
+        return bool(pn_specs.get("package") and (pn_specs.get("voltage") or pn_specs.get("current") or pn_specs.get("type_diode")))
+    if mat_type == "BAH":
+        return bool(pn_specs.get("type_battery_holder"))
+    if mat_type == "CRY":
+        return bool(pn_specs.get("frequency_str"))
+    if mat_type == "VAR":
+        return bool((pn_specs.get("voltage_ac") or pn_specs.get("voltage")) and pn_specs.get("varistor_size"))
+    if mat_type in ("FET", "TRA", "ICR", "ICS", "MCU", "AMP", "ICC", "ICL", "ICD", "ICM", "ICB", "OPT", "TRI", "SCR"):
+        return bool(pn_specs.get("package"))
+    if mat_type in ("IND", "FER"):
+        return bool(pn_specs.get("inductance_str") or pn_specs.get("package"))
+    if mat_type == "FUS":
+        return bool(pn_specs.get("fuse_current"))
+    if mat_type == "REL":
+        return bool(pn_specs.get("relay_coil_voltage"))
+    if mat_type == "TER":
+        return bool(pn_specs.get("resistance_str"))
+    return False
+
+
+def _recover_cached_counter(material_type: str, template: str, stored_code: str) -> str | None:
+    """Recover only a numeric slot from an otherwise identical legacy ERP code."""
+    fmt = load_canonical_overrides().get("serial_counter_formats", {}).get(material_type, {})
+    placeholder = get_serial_counter_value(material_type, None)
+    if "XX" not in placeholder or template.count(placeholder) != 1:
+        return None
+    prefix, suffix = template.split(placeholder)
+    match = re.fullmatch(re.escape(prefix) + r"([0-9]+)" + re.escape(suffix), stored_code)
+    if not match:
+        return None
+    counter = match.group(1)
+    if fmt.get("width") and len(counter) != fmt["width"]:
+        return None
+    return counter
+
+
+def _clean_specs_for_cache(specs: dict[str, Any], datasheet_url: str = "") -> dict[str, Any]:
+    """Strip transient/internal keys and persist datasheet_url before writing to ComponentStore."""
+    cleaned = {
+        k: str(v) if isinstance(v, Decimal) else v
+        for k, v in specs.items()
+        if k not in ("is_catalog", "serial_counter", "material_type")
+        and v is not None
+        and str(v).strip() != ""
+    }
+    url_val = str(datasheet_url or cleaned.get("datasheet_url") or "").strip()
+    if url_val:
+        cleaned["datasheet_url"] = url_val
+    return cleaned
+
+
+def _should_auto_cache(
+    *,
+    auto_save_cache: bool,
+    active_store: Any | None,
+    part_number: str,
+    material_type: str,
+    material_type_override: str | None,
+    is_catalog: bool,
+    specs: dict[str, Any],
+    erp_code: str,
+    confidence: float,
+    rulebook: RuleBook | None,
+    mappings: list[PropertyMapping],
+    min_confidence: float = 0.85,
+) -> bool:
+    """Strict auto-cache gate preventing low-quality, partial, overridden, or catalog results from polluting SQLite."""
+    if not auto_save_cache or active_store is None:
+        return False
+    clean_pn = (part_number or "").strip()
+    if not clean_pn or is_catalog or is_catalog_document_name(clean_pn):
+        return False
+    if material_type_override and material_type_override.strip().upper() != "AUTO":
+        return False
+    if not material_type or material_type == "BİLİNMİYOR":
+        return False
+    if rulebook is not None and _normalize_label(material_type) not in rulebook.material_types:
+        return False
+    clean_erp = (erp_code or "").strip()
+    if not mappings or any(p.status in ("BULUNAMADI", "SÖZLÜKTE YOK") for p in mappings):
+        return False
+    if not clean_erp or clean_erp == "—" or "0XX" in clean_erp:
+        return False
+    if float(confidence or 0.0) < min_confidence:
+        return False
+    if is_critical_spec_missing(material_type, specs, is_text_empty=False, strict=True):
+        return False
+    return True
 
 
 def analyze_datasheet(
@@ -4949,6 +7113,7 @@ def analyze_datasheet(
     client: VisionLLMClient | None = None,
     serial_counter: str | None = None,
     text: str | None = None,
+    allow_llm: bool = True,
 ) -> dict[str, Any]:
     """Analyze a single datasheet PDF with multimodal hybrid fusion and map to DEKA ERP format."""
     # 1. Normalize stream_or_path
@@ -4983,83 +7148,73 @@ def analyze_datasheet(
     raw_pn = re.sub(r"\.pdf$", "", raw_pn, flags=re.I).strip()
     pn = raw_pn
 
+    override_mat = (
+        material_type_override.strip().upper()
+        if (material_type_override and material_type_override.strip().upper() != "AUTO")
+        else None
+    )
+
     pn_specs: dict[str, Any] = {}
     if pn:
         try:
-            pn_specs = decode_manufacturer_pn(pn) or {}
+            pn_specs = decode_manufacturer_pn(pn, rulebook=rulebook) or {}
         except Exception:
             pn_specs = {}
 
     # Check if PN already resolves material type and core specs
-    if material_type_override and material_type_override.upper() != "AUTO":
-        mat_type = material_type_override.upper()
+    if override_mat:
+        mat_type = override_mat
         conf = 1.0
         reason = f"Kullanıcı tarafından seçildi ({mat_type})."
     else:
-        mat_type, conf, reason = classify_material_type("", pn, filename=filename)
-        if mat_type == "BİLİNMİYOR" and pn_specs:
-            if "resistance_str" in pn_specs or "wattage" in pn_specs:
-                mat_type = "RES"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden direnç olarak tespit edildi."
-            elif "capacitance_str" in pn_specs or "capacitance_pf" in pn_specs:
-                mat_type = "CAP"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden kapasitör olarak tespit edildi."
-            elif "pitch" in pn_specs or "type_connector" in pn_specs or "pin_number" in pn_specs:
-                mat_type = "CON"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden konnektör olarak tespit edildi."
-            elif "voltage_adapter_output" in pn_specs or "current_adapter_output" in pn_specs or "type_adaptor" in pn_specs:
-                mat_type = "ADP"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden adaptör olarak tespit edildi (ADP)."
-            elif "buzzer_frequency" in pn_specs or "buzzer_voltage" in pn_specs or "sound_level" in pn_specs:
-                mat_type = "BUZ"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden buzzer olarak tespit edildi."
-            elif "type_diode" in pn_specs or "value_diode" in pn_specs:
-                mat_type = "DIO"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden diyot olarak tespit edildi."
-            elif "type_battery_holder" in pn_specs:
-                mat_type = "BAH"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden pil yuvası olarak tespit edildi."
-            elif "type_display" in pn_specs:
-                mat_type = "DSP"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden ekran olarak tespit edildi."
-            elif "type_antenna" in pn_specs:
-                mat_type = "ANT"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden anten olarak tespit edildi."
-            elif mat_type == "BİLİNMİYOR" and ("frequency_str" in pn_specs or pn_specs.get("load_capacitance")):
-                mat_type = "CRY"
-                conf = 0.90
-                reason = "Parça numarası kod çözümünden kristal olarak tespit edildi."
+        mat_type, conf, reason = classify_material_type("", pn, filename=filename, rulebook=rulebook)
+    if not override_mat and mat_type == "BİLİNMİYOR" and pn_specs:
+        if pn_specs.get("material_type"):
+            mat_type = pn_specs["material_type"]
+            conf = 0.95
+            reason = f"Parça numarası evrensel kod çözümünden ({mat_type}) olarak tespit edildi."
+        elif "resistance_str" in pn_specs or "wattage" in pn_specs:
+            mat_type = "RES"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden direnç olarak tespit edildi."
+        elif "capacitance_str" in pn_specs or "capacitance_pf" in pn_specs:
+            mat_type = "CAP"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden kapasitör olarak tespit edildi."
+        elif "pitch" in pn_specs or "type_connector" in pn_specs or "pin_number" in pn_specs:
+            mat_type = "CON"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden konnektör olarak tespit edildi."
+        elif "voltage_adapter_output" in pn_specs or "current_adapter_output" in pn_specs or "type_adaptor" in pn_specs:
+            mat_type = "ADP"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden adaptör olarak tespit edildi (ADP)."
+        elif "buzzer_frequency" in pn_specs or "buzzer_voltage" in pn_specs or "sound_level" in pn_specs:
+            mat_type = "BUZ"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden buzzer olarak tespit edildi."
+        elif "type_diode" in pn_specs or "value_diode" in pn_specs:
+            mat_type = "DIO"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden diyot olarak tespit edildi."
+        elif "type_battery_holder" in pn_specs:
+            mat_type = "BAH"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden pil yuvası olarak tespit edildi."
+        elif "type_display" in pn_specs:
+            mat_type = "DSP"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden ekran olarak tespit edildi."
+        elif "type_antenna" in pn_specs:
+            mat_type = "ANT"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden anten olarak tespit edildi."
+        elif "frequency_str" in pn_specs or pn_specs.get("load_capacitance"):
+            mat_type = "CRY"
+            conf = 0.90
+            reason = "Parça numarası kod çözümünden kristal olarak tespit edildi."
 
-    pn_has_core = False
-    if mat_type == "RES" and pn_specs.get("resistance_str") and pn_specs.get("package"):
-        pn_has_core = True
-    elif mat_type == "CAP" and (pn_specs.get("capacitance_str") or pn_specs.get("capacitance_pf")) and pn_specs.get("package"):
-        pn_has_core = True
-    elif mat_type == "CON" and pn_specs.get("pitch") and pn_specs.get("pin_number"):
-        pn_has_core = True
-    elif mat_type == "DSP" and pn_specs.get("digits") and pn_specs.get("polarity"):
-        pn_has_core = True
-    elif mat_type == "ADP" and pn_specs.get("voltage_adapter_output") and pn_specs.get("current_adapter_output"):
-        pn_has_core = True
-    elif mat_type == "BUZ" and bool(pn_specs.get("buzzer_frequency")) and bool(pn_specs.get("buzzer_voltage")):
-        pn_has_core = True
-    elif mat_type == "DIO" and bool(pn_specs.get("package")) and bool(pn_specs.get("value_diode")):
-        pn_has_core = True
-    elif mat_type == "BAH" and bool(pn_specs.get("type_battery_holder")):
-        pn_has_core = True
-    elif mat_type == "CRY" and bool(pn_specs.get("frequency_str")):
-        pn_has_core = True
-    elif mat_type in ("FET", "TRA", "ICR", "ICS", "MCU", "VAR") and bool(pn_specs.get("package")) and bool(pn_specs.get("manufacturer")):
-        pn_has_core = True
+    pn_has_core = _pn_has_core_specs(mat_type, pn_specs)
 
     # 3. Priority 2: Text Extraction
     error_msg = None
@@ -5083,31 +7238,61 @@ def analyze_datasheet(
             is_catalog = False
     detected_mpns = extract_part_numbers_from_text(text)
 
-    # If user didn't enter a manual override, or name is a catalog/generic document name, and text has detected MPNs
-    if (is_catalog or not part_number) and detected_mpns:
-        valid_mpns = [m for m in detected_mpns if not is_catalog_document_name(m)]
-        if valid_mpns:
-            # Pick the most prominent genuine MPN in text (highest occurrence, then length)
-            best_mpn = max(valid_mpns, key=lambda m: (text.count(m), len(m)))
-            pn = best_mpn
+    # Internal drawing IDs can coexist with a clearly labelled, repeated model number.
+    model_numbers = set(re.findall(r"\bMODEL\s*(?:NO\.?|NUMBER)\s*[:：]\s*([\w.-]+)", text.upper()))
+    candidates = [m for m in detected_mpns if not is_catalog_document_name(m)]
+    if len(model_numbers) == 1 and len(candidates) > 1:
+        model = next(iter(model_numbers))
+        if model in candidates and text.upper().count(model) > 1 and all(
+            m == model or re.search(r"机种编号\s*" + re.escape(m), text, re.I) for m in candidates
+        ):
+            candidates = [model]
+    explicit_target = bool(part_number and not is_catalog)
+    if candidates:
+        has_target = any(same_mpn(pn, m) for m in candidates)
+        ambiguous = not explicit_target and len(candidates) > 1
+        # A series drawing can list alternatives such as FYQ-5643C/DX-XX.
+        series_drawing = any(
+            pn.upper().startswith(m) and re.search(re.escape(m) + r"/[\w-]*X{2}", text, re.I)
+            for m in candidates
+        )
+        target_present = re.search(r"(?<![\w+./-])" + re.escape(pn) + r"(?![\w+/-]|\.\d)", text, re.I)
+        conflict = explicit_target and not (has_target or target_present or series_drawing)
+        if ambiguous or conflict:
+            message = (
+                f"Girilen MPN ({pn}) ile PDF içeriği uyuşmuyor. Bulunan kodlar: {', '.join(candidates)}"
+                if conflict else "PDF birden fazla ürün içeriyor. Lütfen tam ürün kodunu seçin."
+            )
+            result = DatasheetAnalysisResult(
+                filename=filename, part_number=pn if conflict else "",
+                material_type="BİLİNMİYOR", material_type_name="Bilinmiyor",
+                inferred_mounting="", confidence=0.0, suggested_description="",
+                page_count=page_count, analyzed_pages=analyzed_pages, summary_text=message,
+                error=message if conflict else None, is_catalog=ambiguous, detected_part_numbers=candidates,
+            )
+            return {**result.to_dict(), "_mappings": []}
+        if not explicit_target:
+            pn = candidates[0]
             is_catalog = False
-            try:
-                new_specs = decode_manufacturer_pn(pn) or {}
-                for k, v in new_specs.items():
-                    if k not in pn_specs or not pn_specs[k]:
-                        pn_specs[k] = v
-            except Exception:
-                pass
+            # A decoded filename belongs to the old identity. Never mix two variants.
+            pn_specs = decode_manufacturer_pn(pn, rulebook=rulebook) or {}
+            if not override_mat:
+                mat_type, conf, reason = classify_material_type("", pn, rulebook=rulebook)
+            pn_has_core = _pn_has_core_specs(mat_type, pn_specs)
 
     # 4. Material Type Classification (evaluate with document text if not overridden)
-    if not material_type_override or material_type_override.upper() == "AUTO":
-        text_mat, text_conf, text_reason = classify_material_type(text, pn, filename=filename)
+    if not override_mat:
+        text_mat, text_conf, text_reason = classify_material_type(text, pn, filename=filename, rulebook=rulebook)
         if text_mat != "BİLİNMİYOR" and (mat_type == "BİLİNMİYOR" or text_conf > conf or conf < 0.95):
             mat_type = text_mat
             conf = text_conf
             reason = text_reason
         elif mat_type == "BİLİNMİYOR" and pn_specs:
-            if "resistance_str" in pn_specs or "wattage" in pn_specs:
+            if pn_specs.get("material_type"):
+                mat_type = pn_specs["material_type"]
+                conf = 0.95
+                reason = f"Parça numarası evrensel kod çözümünden ({mat_type}) olarak tespit edildi."
+            elif "resistance_str" in pn_specs or "wattage" in pn_specs:
                 mat_type = "RES"
                 conf = 0.90
                 reason = "Parça numarası kod çözümünden direnç olarak tespit edildi."
@@ -5145,24 +7330,8 @@ def analyze_datasheet(
                 reason = "Parça numarası kod çözümünden anten olarak tespit edildi."
 
     # Re-check pn_has_core if PN was discovered from text
-    if mat_type == "RES" and pn_specs.get("resistance_str") and pn_specs.get("package"):
-        pn_has_core = True
-    elif mat_type == "CAP" and (pn_specs.get("capacitance_str") or pn_specs.get("capacitance_pf")) and pn_specs.get("package"):
-        pn_has_core = True
-    elif mat_type == "CON" and pn_specs.get("pitch") and pn_specs.get("pin_number"):
-        pn_has_core = True
-    elif mat_type == "DSP" and pn_specs.get("digits") and pn_specs.get("polarity"):
-        pn_has_core = True
-    elif mat_type == "ADP" and pn_specs.get("voltage_adapter_output") and pn_specs.get("current_adapter_output"):
-        pn_has_core = True
-    elif mat_type == "BUZ" and bool(pn_specs.get("buzzer_frequency")) and bool(pn_specs.get("buzzer_voltage")):
-        pn_has_core = True
-    elif mat_type == "DIO" and bool(pn_specs.get("package")) and bool(pn_specs.get("value_diode")):
-        pn_has_core = True
-    elif mat_type == "BAH" and bool(pn_specs.get("type_battery_holder")):
-        pn_has_core = True
-    elif mat_type in ("FET", "TRA", "ICR", "ICS", "MCU", "VAR") and bool(pn_specs.get("package")) and bool(pn_specs.get("manufacturer")):
-        pn_has_core = True
+    if not pn_has_core:
+        pn_has_core = _pn_has_core_specs(mat_type, pn_specs)
 
     # Return early if unreadable empty document and unknown
     if mat_type == "BİLİNMİYOR" and error_msg:
@@ -5192,6 +7361,9 @@ def analyze_datasheet(
             "_mappings": [],
             "raw_specs": {},
             "specs": {},
+            "is_verified": False,
+            "resolution_source": "deterministic_text",
+            "datasheet_url": "",
         }
 
     # Deterministic spec extraction
@@ -5201,22 +7373,32 @@ def analyze_datasheet(
         mat_type, text, pn, is_catalog=is_catalog, file_bytes=effective_file_bytes, rulebook=rulebook
     )
     for k, v in pn_specs.items():
+        if k == "material_type":
+            continue
         if k in ("manufacturer", "manufacturer_code") and specs.get("manufacturer"):
             continue
-        specs[k] = v
+        if mat_type == "ICC" and k in ("type_interface", "package") and specs.get(k):
+            continue
+        if mat_type == "MCU" and k in ("package", "mounting") and specs.get(k):
+            continue
+        if v is not None and str(v).strip() != "":
+            specs[k] = v
     if serial_counter is not None:
         specs["serial_counter"] = serial_counter
 
     # 5. Deep Hybrid Semantic Intelligence & Fusion
-    # Automatically engages when local LLM is available:
+    # Automatically engages Cloud LLM (Gemini/OpenAI) if configured, else local Ollama Vision/Text LLM:
     # 1. Scanned / empty text -> Vision LLM extracts from page renders
     # 2. Digital text with red flags, ambiguity, complex categories -> Text LLM auditor & arbitrator
+    from .providers import CloudLLMClient, get_best_llm_client
+
     regex_specs = copy.deepcopy(specs)
     llm_trace: list[dict[str, Any]] = []
     llm_raw_specs: dict[str, Any] = {}
 
     is_text_empty = len(clean_text) == 0
     are_critical_missing = is_critical_spec_missing(mat_type, specs, is_text_empty)
+    specs_missing_core = is_critical_spec_missing(mat_type, specs, is_text_empty=False)
     has_gender_conflict = (
         specs.get("pin_type") == "Erkek" and any(w in clean_text.casefold() for w in ("socket", "receptacle", "female", "dişi"))
     ) or (
@@ -5229,46 +7411,69 @@ def analyze_datasheet(
     )
     has_red_flag = has_gender_conflict or has_mounting_conflict
     is_pure_passive = mat_type in ("RES", "CAP") and pn_has_core and conf >= 0.98 and not is_catalog
-    is_complex_or_ambiguous = (
-        mat_type in ("CON", "SWT", "REL", "ICR", "ICS", "TRA", "IND", "DSP", "DIO", "FUS", "TRF", "BİLİNMİYOR")
-        or any(k in clean_text.casefold() for k in ("detect pin", "detection switch", "sim card", "microsd", "memory card"))
-        or conf < 0.95
+    has_card_or_detect_context = any(
+        k in clean_text.casefold() for k in ("detect pin", "detection switch")
     )
+
+    has_unmatched_erp_spec = False
+    if rulebook is not None and mat_type != "BİLİNMİYOR" and bool(clean_text) and not is_pure_passive:
+        try:
+            cur_mappings, _, _ = map_specs_to_erp(rulebook, mat_type, specs)
+            has_unmatched_erp_spec = any(
+                m.status in ("BULUNAMADI", "SÖZLÜKTE YOK") and m.extracted_value not in ("", "—", None)
+                for m in cur_mappings
+            )
+        except Exception:
+            has_unmatched_erp_spec = False
 
     used_vision = False
     used_text_llm = False
-    vlm = client if client is not None else VisionLLMClient()
-    should_trigger_text_llm = (
-        vlm.is_available()
-        and bool(clean_text)
+    vlm = (client or get_best_llm_client()) if allow_llm else None
+
+    wants_text_llm = (
+        bool(clean_text)
+        and (bool(file_bytes) or client is not None)
         and (
             has_red_flag
             or (
                 not is_pure_passive
                 and (
-                    is_complex_or_ambiguous
-                    or are_critical_missing
+                    specs_missing_core
+                    or has_unmatched_erp_spec
+                    or has_card_or_detect_context
+                    or mat_type == "BİLİNMİYOR"
                     or is_catalog
                     or not pn
                     or pn.startswith("media_")
-                    or conf < 0.98
                 )
             )
         )
     )
-    llm_status = "standby" if (vlm and vlm.is_available()) else "offline"
+    wants_vision_llm = bool(file_bytes) and (is_text_empty or (specs_missing_core and not pn_has_core))
 
-    if is_text_empty and file_bytes and vlm.is_available():
+    if client is not None or wants_text_llm or wants_vision_llm:
+        vlm_available = bool(vlm and vlm.is_available())
+        llm_status = "standby" if vlm_available else "offline"
+    else:
+        vlm_available = False
+        llm_status = "standby"
+
+    should_trigger_text_llm = vlm_available and wants_text_llm
+
+    def _run_vision_fusion() -> None:
+        nonlocal mat_type, conf, reason, used_vision, llm_status, llm_raw_specs
         try:
             rendered = select_and_render_pages(file_bytes, target_pn=pn, max_pages=2)
             images = [p["base64_png"] for p in rendered if "base64_png" in p]
             if images:
                 vlm_hint = mat_type if mat_type != "BİLİNMİYOR" else None
                 vlm_res = vlm.extract_specs_from_images(images, target_pn=pn, material_type_hint=vlm_hint)
+                if vlm_res and vlm_res.get("part_number") and not is_catalog and not same_mpn(pn, vlm_res["part_number"]):
+                    llm_status = "unrecognized"
+                    return
                 if vlm_res:
                     vlm_specs = vlm_res.get("specs") or {}
-                    llm_raw_specs = vlm_specs
-                    # Merge specs: deterministic/PN specs take precedence, VLM fills any empty/None field
+                    llm_raw_specs = {**llm_raw_specs, **vlm_specs}
                     for k, v in vlm_specs.items():
                         if v is not None and (k not in specs or specs[k] is None or specs[k] == ""):
                             s_v = str(v).strip()
@@ -5287,7 +7492,7 @@ def analyze_datasheet(
                     if vlm_mat:
                         vlm_mat_clean = vlm_mat.strip().upper()
                         vlm_mat_normalized = NORMALIZE_VLM_TYPE.get(vlm_mat_clean, vlm_mat_clean)
-                        if mat_type == "BİLİNMİYOR" or not mat_type:
+                        if not override_mat and (mat_type == "BİLİNMİYOR" or not mat_type):
                             mat_type = vlm_mat_normalized
                             conf = float(vlm_res.get("confidence", 0.85))
                             reason = f"Vision AI tarafından tespit edildi ({MATERIAL_TYPE_NAMES.get(mat_type, mat_type)})."
@@ -5319,9 +7524,26 @@ def analyze_datasheet(
                         llm_status = s if s in ("active", "standby", "offline", "timeout", "error") else "error"
         except Exception:
             llm_status = "error"
+
+    if is_text_empty and file_bytes and vlm_available:
+        _run_vision_fusion()
     elif should_trigger_text_llm:
         try:
-            llm_res = vlm.extract_specs_from_text(clean_text[:4000], target_pn=pn, material_type_hint=mat_type, timeout=5.0)
+            text_window = select_relevant_text_window(clean_text, target_pn=pn, max_chars=6000)
+            text_timeout = (
+                max(float(getattr(vlm, "timeout", 15.0)), 15.0)
+                if isinstance(vlm, CloudLLMClient)
+                else 5.0
+            )
+            llm_res = vlm.extract_specs_from_text(
+                text_window,
+                target_pn=pn,
+                material_type_hint=mat_type if mat_type != "BİLİNMİYOR" else None,
+                timeout=text_timeout,
+            )
+            if llm_res and llm_res.get("part_number") and (explicit_target or candidates) and not same_mpn(pn, llm_res["part_number"]):
+                llm_res = None
+                llm_status = "unrecognized"
             if llm_res:
                 # Part number discovery from LLM if missing/generic
                 llm_pn = str(llm_res.get("part_number") or "").strip()
@@ -5329,6 +7551,13 @@ def analyze_datasheet(
                     if is_catalog or not part_number or pn.startswith("media_"):
                         pn = llm_pn
                         is_catalog = False
+
+                llm_mat = str(llm_res.get("material_type") or "").strip().upper()
+                if llm_mat and not override_mat and (mat_type == "BİLİNMİYOR" or not mat_type):
+                    norm_m = NORMALIZE_VLM_TYPE.get(llm_mat, llm_mat)
+                    if norm_m != "BİLİNMİYOR":
+                        mat_type = norm_m
+                        conf = max(conf, float(llm_res.get("confidence", 0.85)))
 
                 llm_raw_specs = llm_res.get("specs") or {}
 
@@ -5359,6 +7588,19 @@ def analyze_datasheet(
                 # b) mounting arbitration
                 if llm_raw_specs.get("mounting") in ("SMD", "TH"):
                     old_m = specs.get("mounting")
+                    has_explicit_smd_text = bool(
+                        re.search(r"\b(?:surface[\s-]mount|smd|smt)\b", clean_text.casefold())
+                    )
+                    has_explicit_th_text = bool(
+                        re.search(r"\b(?:through[\s-]hole|thru[\s-]hole|tht|dip|leaded)\b", clean_text.casefold())
+                    )
+                    old_m_is_unconfirmed_default = (
+                        not pn_specs.get("mounting")
+                        and (
+                            (old_m == "SMD" and not has_explicit_smd_text)
+                            or (old_m == "TH" and not has_explicit_th_text)
+                        )
+                    )
                     if not old_m:
                         specs["mounting"] = llm_raw_specs["mounting"]
                         llm_trace.append({
@@ -5369,7 +7611,7 @@ def analyze_datasheet(
                             "reason": "LLM montaj tipini doldurdu",
                             "source": "llm_filled_empty",
                         })
-                    elif old_m != llm_raw_specs["mounting"] and has_mounting_conflict:
+                    elif old_m != llm_raw_specs["mounting"] and (has_mounting_conflict or old_m_is_unconfirmed_default):
                         specs["mounting"] = llm_raw_specs["mounting"]
                         llm_trace.append({
                             "attribute": "mounting",
@@ -5505,22 +7747,45 @@ def analyze_datasheet(
                             "source": "llm_filled_empty",
                         })
 
-                # d) Fill empty/None fields across all categories
+                # d) Fill empty/None fields OR override invalid regex values when LLM matches rules.xlsx
                 for k, v in llm_raw_specs.items():
                     if k in ("style", "pin_number", "type_connector", "angle", "pin_type", "mounting", "part_number", "manufacturer"):
                         continue
-                    if v is not None and (specs.get(k) is None or specs.get(k) == ""):
-                        s_v = str(v).strip()
-                        if s_v and s_v not in ("...", "N/A", "null", "None", "<...>", "—") and not (s_v.startswith("<") and s_v.endswith(">")):
-                            specs[k] = v
-                            llm_trace.append({
-                                "attribute": k,
-                                "regex_val": None,
-                                "llm_val": v,
-                                "final_val": v,
-                                "reason": "LLM boş alanı doldurdu",
-                                "source": "llm_filled_empty",
-                            })
+                    if v is None:
+                        continue
+                    s_v = str(v).strip()
+                    if not s_v or s_v in ("...", "N/A", "null", "None", "<...>", "—") or (s_v.startswith("<") and s_v.endswith(">")):
+                        continue
+                    old_val = specs.get(k)
+                    if old_val is None or old_val == "":
+                        specs[k] = v
+                        llm_trace.append({
+                            "attribute": k,
+                            "regex_val": None,
+                            "llm_val": v,
+                            "final_val": v,
+                            "reason": "LLM boş alanı doldurdu",
+                            "source": "llm_filled_empty",
+                        })
+                    elif str(old_val) != s_v and k not in pn_specs and rulebook is not None and mat_type != "BİLİNMİYOR":
+                        # Rulebook-grounded arbitration: override if old_val failed rulebook match and new v succeeds
+                        try:
+                            before_m, _, _ = map_specs_to_erp(rulebook, mat_type, specs)
+                            after_m, _, _ = map_specs_to_erp(rulebook, mat_type, {**specs, k: v})
+                            before_ok = sum(1 for m in before_m if m.status in ("TAM EŞLEŞTİ", "YAKIN EŞLEŞTİ"))
+                            after_ok = sum(1 for m in after_m if m.status in ("TAM EŞLEŞTİ", "YAKIN EŞLEŞTİ"))
+                            if after_ok > before_ok:
+                                specs[k] = v
+                                llm_trace.append({
+                                    "attribute": k,
+                                    "regex_val": old_val,
+                                    "llm_val": v,
+                                    "final_val": v,
+                                    "reason": "LLM değeri DEKA ERP sözlüğü (rules.xlsx) ile doğrulandı",
+                                    "source": "llm_override",
+                                })
+                        except Exception:
+                            pass
 
                 used_text_llm = True
                 llm_status = "active"
@@ -5535,6 +7800,18 @@ def analyze_datasheet(
         except Exception:
             llm_status = "error"
 
+    # Root Cause #1 Fix: If a real PDF has cover text (not is_text_empty), but critical specs are STILL
+    # missing because they reside inside a CAD drawing / raster image table, engage Vision LLM!
+    if (
+        not is_text_empty
+        and file_bytes
+        and not used_vision
+        and not pn_has_core
+        and is_critical_spec_missing(mat_type, specs, is_text_empty=False)
+        and vlm_available
+    ):
+        _run_vision_fusion()
+
     # 6. Analysis Method Determination
     if used_vision:
         analysis_method = "hybrid_vision"
@@ -5548,7 +7825,7 @@ def analyze_datasheet(
     # 7. ERP Property Mapping & Presentation
     mat_type_name = MATERIAL_TYPE_NAMES.get(mat_type, mat_type)
     specs["is_catalog"] = is_catalog
-    mounting = specs.get("mounting", "SMD")
+    mounting = str(specs.get("mounting") or "").strip()
 
     if rulebook is not None and mat_type != "BİLİNMİYOR":
         mappings, suggested_desc, suggested_code = map_specs_to_erp(rulebook, mat_type, specs)
@@ -5575,6 +7852,7 @@ def analyze_datasheet(
         for k, v in specs.items()
     }
 
+    gaps, template_code = build_dictionary_gap_report(mat_type, mappings, suggested_code)
     return {
         "filename": filename,
         "part_number": pn,
@@ -5585,6 +7863,8 @@ def analyze_datasheet(
         "suggested_description": suggested_desc,
         "rich_description": rich_desc or suggested_desc,
         "suggested_erp_code": suggested_code,
+        "suggested_erp_template": template_code,
+        "dictionary_gaps": gaps,
         "erp_code": suggested_code,
         "page_count": page_count,
         "analyzed_pages": analyzed_pages,
@@ -5612,7 +7892,934 @@ def analyze_datasheet(
         "_mappings": mappings,
         "raw_specs": serialized_specs,
         "specs": serialized_specs,
+        "is_verified": False,
+        "resolution_source": analysis_method,
+        "datasheet_url": "",
     }
+
+
+_API_OR_LLM_CACHE_SOURCES = frozenset({
+    "digikey_api",
+    "mouser_api",
+    "jlcpcb_api",
+    "public_web_search",
+    "cloud_llm_gemini",
+    "cloud_llm_openai",
+    "local_ollama",
+})
+
+
+_SHORT_MFR_CODE_ALIASES: dict[str, str] = get_canonical_mfr_aliases()
+
+
+def _attach_dictionary_gaps(res: dict[str, Any]) -> dict[str, Any]:
+    """Attach `dictionary_gaps` and `suggested_erp_template` to any analysis result dict."""
+    gaps, tmpl = build_dictionary_gap_report(
+        str(res.get("material_type") or ""),
+        list(res.get("_mappings") or []),
+        str(res.get("suggested_erp_code") or ""),
+    )
+    res["dictionary_gaps"] = gaps
+    res["suggested_erp_template"] = tmpl
+    return res
+
+
+def _resolve_manufacturer_code(mfr_name: str, rulebook: RuleBook | None) -> str:
+    """Resolve DEKA ERP manufacturer suffix code from a display/brand name."""
+    clean = (mfr_name or "").strip()
+    if not clean:
+        return ""
+    low = _tr_fold(clean)
+    if low in _SHORT_MFR_CODE_ALIASES:
+        return _SHORT_MFR_CODE_ALIASES[low]
+    if rulebook is not None:
+        for term, disp_name, m_code in getattr(rulebook, "manufacturers", ()):
+            if low == _tr_fold(term) or low == _tr_fold(disp_name):
+                return m_code
+    for kw, disp_name, m_code in KNOWN_MANUFACTURERS:
+        if low == _tr_fold(kw) or low == _tr_fold(disp_name):
+            return m_code
+    # Word-boundary fallback (including key short/shared brands like 'TDK InvenSense' -> 'TK', 'Holtek Semicon' -> 'HT')
+    for short_k, short_c in (
+        ("tdk", "TK"), ("ftdi", "FT"), ("simcom", "SMC"), ("tuya", "TA"),
+        ("micronas", "MX"), ("seeed", "SET"), ("holtek", "HT"), ("atmel", "AT"),
+        ("wurth", "WU"), ("wuerth", "WU"), ("senba", "SE"), ("talema", "TLM"),
+        ("zettler", "ZTL"), ("hahn", "HA"), ("pulse", "PLS"),
+    ):
+        if re.search(rf"\b{re.escape(short_k)}\b", low):
+            return short_c
+    for kw, _disp_name, m_code in KNOWN_MANUFACTURERS:
+        kw_l = _tr_fold(kw).strip()
+        if len(kw_l) >= 4 and re.search(rf"\b{re.escape(kw_l)}\b", low):
+            return m_code
+    return ""
+
+
+_ENRICH_IGNORED_UNMAPPED_ATTRS = frozenset({
+    "value",
+    "valuepn",
+    "valuefets",
+    "valuediodes",
+    "valuetransistors",
+    "valuemicrocontrollers",
+    "valuememory",
+    "valueoptoisolators",
+    "valueics",
+    "valuelogic",
+    "valueamplifiers",
+    "valueinterface",
+    "valuedrivers",
+    "valuesmpsics",
+    "valueregulators",
+    "valuethyristors",
+    "valuetriacs",
+    "regulatoroutputvoltage",
+    "typeregulator",
+})
+
+
+def _is_tier3_enrichment_needed(
+    mat_type: str,
+    specs: dict[str, Any],
+    mappings: list[PropertyMapping],
+    rulebook: RuleBook | None,
+) -> bool:
+    """Return True if Tier 3 returned partial specs where technical engineering attributes or Q can be enriched by Cloud AI."""
+    if not mat_type or mat_type == "BİLİNMİYOR":
+        return True
+    for m in mappings:
+        a_norm = _normalize_label(m.attribute_name)
+        if a_norm in _ENRICH_IGNORED_UNMAPPED_ATTRS:
+            continue
+        if material_type_is_ind := (mat_type == "IND" and a_norm == "package" and bool(specs.get("size_inductor"))):
+            if material_type_is_ind:
+                continue
+        if m.status == "BULUNAMADI":
+            return True
+    if specs.get("manufacturer") and not specs.get("manufacturer_code") and not _resolve_manufacturer_code(str(specs["manufacturer"]), rulebook):
+        return True
+    if not specs.get("manufacturer"):
+        return True
+    if mat_type == "IND":
+        sz_nums = re.findall(r"\d+(?:\.\d+)?", str(specs.get("size_inductor") or ""))
+        if len(sz_nums) < 3 or not specs.get("current") or not specs.get("dcr"):
+            return True
+    elif mat_type == "CAP":
+        if not specs.get("voltage") or not specs.get("tolerance"):
+            return True
+    elif mat_type == "RES":
+        if not specs.get("tolerance") or not specs.get("wattage"):
+            return True
+    elif mat_type == "FET":
+        if not specs.get("voltage") or not specs.get("current"):
+            return True
+    elif mat_type == "DIO":
+        if not specs.get("voltage"):
+            return True
+    elif mat_type == "ICR":
+        if not specs.get("regulator_voltage") and not specs.get("regulator_current") and not specs.get("current"):
+            return True
+    elif mat_type == "REL":
+        if not (specs.get("relay_coil_voltage") or specs.get("voltage")):
+            return True
+    elif mat_type == "ICC":
+        if not specs.get("type_interface"):
+            return True
+    return False
+
+
+def analyze_part_number(
+    part_number: str,
+    *,
+    material_type_override: str | None = None,
+    rulebook: RuleBook | None = None,
+    serial_counter: str | None = None,
+    store: Any | None = None,
+    digikey_provider: Any | None = None,
+    mouser_provider: Any | None = None,
+    jlcpcb_provider: Any | None = None,
+    public_web_resolver: Any | None = None,
+    cloud_client: Any | None = None,
+    vision_client: VisionLLMClient | None = None,
+    auto_save_cache: bool = True,
+    force_refresh: bool = False,
+    api_first: bool = True,
+) -> dict[str, Any]:
+    """API-First 4-Tier Waterfall Component Resolution Engine for Part Number (MPN) lookups.
+
+    1. Human-Verified Golden Records & Verified API/LLM Cache (`ComponentStore` SQLite DB)
+    2. Distributor Catalog APIs — AUTOMATICALLY on every non-cached search
+       (`DigiKey v4` → `Mouser v1` → free zero-key `JLCPCB/LCSC Catalog API` → `Public Web`),
+       enriched with DEKA deterministic MPN & rulebook rules.
+    3. LLM Fallback — AUTOMATICALLY when Distributor APIs miss or leave critical specs empty
+       (`CloudLLMClient` Gemini/OpenAI → local Ollama `VisionLLMClient.resolve_part_number`).
+    4. Deterministic MPN Decoder graceful offline fallback when external APIs & LLMs are unavailable.
+    """
+    from .component_store import get_default_component_store
+    from .providers import (
+        CloudLLMClient,
+        DigiKeyProvider,
+        JLCPCBCatalogProvider,
+        MouserProvider,
+        PublicDistributorWebResolver,
+        extract_inline_brand_hint,
+        matches_orderable_part,
+    )
+
+    clean_pn = (part_number or "").strip()
+    override_mat = (
+        material_type_override.strip().upper()
+        if (material_type_override and material_type_override.strip().upper() != "AUTO")
+        else None
+    )
+    if rulebook is None:
+        rulebook = get_default_rulebook()
+    active_store = store if store is not None else get_default_component_store()
+
+    # Short-circuit Dummy / Placeholder BOM items (e.g. 'REL-NONE/PN(DUMMY)', '22-PCB-NONE/PN(DUMMY)SİLİNECEK')
+    pn_upper = clean_pn.upper()
+    if "NONE/PN" in pn_upper and "DUMMY" in pn_upper:
+        m_dum = re.search(r"(?:^|\d+-)([A-Z]{2,5})-NONE/PN", pn_upper)
+        dum_mat = override_mat or (m_dum.group(1) if m_dum else "BİLİNMİYOR")
+        dum_desc = f"{dum_mat if dum_mat != 'BİLİNMİYOR' else 'DUMMY'} - None Part Number / Dummy Materials"
+        return {
+            "filename": f"{clean_pn or 'DUMMY'}.pdf",
+            "part_number": clean_pn,
+            "material_type": dum_mat,
+            "material_type_name": MATERIAL_TYPE_NAMES.get(dum_mat, dum_mat),
+            "inferred_mounting": "",
+            "confidence": 1.0,
+            "suggested_description": dum_desc,
+            "rich_description": dum_desc,
+            "suggested_erp_code": "",
+            "erp_code": "",
+            "page_count": 0,
+            "analyzed_pages": [],
+            "summary_text": f"⏭️ Dummy / Yer Tutucu Malzeme ({dum_mat}): Dış API ve AI sorgusu atlandı.",
+            "error": None,
+            "is_catalog": False,
+            "detected_part_numbers": [],
+            "analysis_method": "deterministic_text",
+            "llm_status": "standby",
+            "llm_trace": [],
+            "llm_specs": {},
+            "regex_specs": {"part_number": clean_pn},
+            "is_verified": False,
+            "resolution_source": "dummy_material",
+            "datasheet_url": "",
+            "properties": [],
+            "_mappings": [],
+            "raw_specs": {"part_number": clean_pn},
+            "specs": {"part_number": clean_pn},
+        }
+
+    lookup_pn, hinted_mfr = extract_inline_brand_hint(clean_pn, rulebook)
+    lookup_pn = (lookup_pn or clean_pn).strip()
+
+    # ── TIER 1: Persistent Component Memory (Human Golden Records & Verified API/LLM Cache) ──
+    if not force_refresh and active_store is not None and clean_pn:
+        stored = active_store.get(clean_pn)
+        is_trusted_cache = False
+        if stored is not None:
+            if stored.is_verified and stored.source == "verified_human":
+                # Existing manually approved cards may use dictionary defaults (e.g. connector pitch).
+                is_trusted_cache = bool(stored.specs and stored.erp_code)
+            elif (
+                stored.source in _API_OR_LLM_CACHE_SOURCES
+                and not stored.is_verified and stored.confidence >= 0.85
+                and str(stored.erp_code or "").strip() not in ("", "—")
+                and not is_critical_spec_missing(stored.material_type, stored.specs, is_text_empty=False, strict=True)
+                and (stored.material_type != "ICC" or bool(stored.specs.get("type_interface")))
+            ):
+                is_trusted_cache = True
+
+        if stored is not None and is_trusted_cache:
+            is_overridden = bool(override_mat and override_mat != stored.material_type)
+            mat_type = override_mat if override_mat else stored.material_type
+            specs = dict(stored.specs)
+            if serial_counter is not None and str(serial_counter).strip():
+                specs["serial_counter"] = str(serial_counter).strip()
+
+            if rulebook is not None and mat_type != "BİLİNMİYOR":
+                mappings, suggested_desc, suggested_code = map_specs_to_erp(rulebook, mat_type, specs)
+                if not is_overridden and not specs.get("serial_counter") and any(
+                    p.status == "ERP SAYAÇ (Dahili)" and "XX" in p.erp_code for p in mappings
+                ):
+                    recovered = _recover_cached_counter(mat_type, suggested_code, stored.erp_code)
+                    if recovered:
+                        restored = dict(specs, serial_counter=recovered)
+                        remapped = map_specs_to_erp(rulebook, mat_type, restored)
+                        if remapped[2] == stored.erp_code:
+                            specs = restored
+                            mappings, suggested_desc, suggested_code = remapped
+            elif is_overridden:
+                mappings, suggested_desc, suggested_code = [], "", ""
+            else:
+                mappings, suggested_desc, suggested_code = [], stored.suggested_description, stored.erp_code
+
+            if is_overridden:
+                final_erp_code = suggested_code
+                final_suggested_desc = suggested_desc
+                rich_desc = build_rich_description(mat_type, specs, text="") if mat_type != "BİLİNMİYOR" else ""
+                final_verified = False
+                final_conf = round(min(float(stored.confidence), 0.70), 2)
+                final_res_source = "manual_override"
+                badge_label = f"Manuel Tip Geçersiz Kılma ({stored.material_type} → {mat_type})"
+            else:
+                final_erp_code = suggested_code or stored.erp_code
+                final_suggested_desc = suggested_desc or stored.suggested_description
+                rich_desc = (
+                    build_rich_description(mat_type, specs, text="")
+                    if mat_type != "BİLİNMİYOR"
+                    else stored.rich_description
+                ) or stored.rich_description or final_suggested_desc
+                final_verified = bool(
+                    stored.is_verified and suggested_code == stored.erp_code
+                    and not any(p.status in ("BULUNAMADI", "SÖZLÜKTE YOK") for p in mappings)
+                    and "0XX" not in final_erp_code
+                )
+                final_conf = round(float(stored.confidence), 2)
+                final_res_source = stored.source
+                badge_label = f"Önbellek ({stored.source})"
+                if final_verified:
+                    badge_label = "Onaylı Kayıt (Golden Record)"
+                elif stored.is_verified:
+                    final_res_source = "manual_override"
+                    final_conf = min(final_conf, 0.70)
+                    badge_label = "Onaylı karttan farklı sonuç — kontrol gerekli"
+
+            mat_type_name = MATERIAL_TYPE_NAMES.get(mat_type, mat_type)
+            summary = f"💾 Hafızadan Yüklendi [{badge_label}]: {mat_type_name} ({int(final_conf * 100)}% güven)."
+
+            return _attach_dictionary_gaps({
+                "filename": f"{stored.part_number} (Hafıza)",
+                "part_number": stored.part_number,
+                "material_type": mat_type,
+                "material_type_name": mat_type_name,
+                "inferred_mounting": str(specs.get("mounting") or "").strip(),
+                "confidence": final_conf,
+                "suggested_description": final_suggested_desc,
+                "rich_description": rich_desc,
+                "suggested_erp_code": final_erp_code,
+                "erp_code": final_erp_code,
+                "page_count": 0,
+                "analyzed_pages": [],
+                "summary_text": summary,
+                "error": None,
+                "is_catalog": False,
+                "detected_part_numbers": [stored.part_number],
+                "analysis_method": "memory_cache",
+                "llm_status": "standby",
+                "llm_trace": [
+                    {
+                        "attribute": k,
+                        "regex_val": v,
+                        "llm_val": None,
+                        "final_val": v,
+                        "reason": f"DEKA Komponent Hafızasından yüklendi ({badge_label})",
+                        "source": "memory_cache",
+                    }
+                    for k, v in specs.items()
+                    if k not in ("is_catalog", "datasheet_url")
+                ],
+                "llm_specs": {},
+                "regex_specs": specs,
+                "is_verified": final_verified,
+                "resolution_source": final_res_source,
+                "datasheet_url": str(specs.get("datasheet_url") or ""),
+                "properties": [
+                    {
+                        "attribute_name": p.attribute_name,
+                        "sort_no": p.sort_no,
+                        "extracted_value": p.extracted_value,
+                        "matched_erp_value": p.matched_erp_value,
+                        "erp_code": p.erp_code,
+                        "prefix": p.prefix,
+                        "status": p.status,
+                    }
+                    for p in mappings
+                ],
+                "_mappings": mappings,
+                "raw_specs": specs,
+                "specs": specs,
+            })
+
+    # ── TIER 2 BASELINE: Deterministic MPN Decoder & DEKA Catalog Rules ──
+    res = analyze_datasheet(
+        b"",
+        part_number=clean_pn,
+        material_type_override=material_type_override,
+        rulebook=rulebook,
+        filename=f"{clean_pn or 'MPN'}.pdf",
+        client=vision_client,
+        serial_counter=serial_counter,
+    )
+    mat_type = res["material_type"]
+    specs = dict(res["specs"])
+    if hinted_mfr:
+        specs["manufacturer"] = hinted_mfr
+        h_code = _resolve_manufacturer_code(hinted_mfr, rulebook)
+        if h_code:
+            specs["manufacturer_code"] = h_code
+        res["specs"] = specs
+        res["raw_specs"] = specs
+        if rulebook is not None and mat_type != "BİLİNMİYOR":
+            h_maps, h_sugg, h_code_erp = map_specs_to_erp(rulebook, mat_type, specs)
+            res["suggested_erp_code"] = h_code_erp
+            res["erp_code"] = h_code_erp
+            res["suggested_description"] = h_sugg
+            res["rich_description"] = build_rich_description(mat_type, specs) or h_sugg
+            res["_mappings"] = h_maps
+    tier2_missing_core = is_critical_spec_missing(mat_type, specs, is_text_empty=False, strict=True)
+
+    # ── TIER 3 (API-FIRST): Official Distributor APIs (DigiKey → Mouser → JLCPCB/LCSC → Public Web) ──
+    dk = digikey_provider if digikey_provider is not None else DigiKeyProvider()
+    ms = mouser_provider if mouser_provider is not None else MouserProvider()
+    jlc = jlcpcb_provider if jlcpcb_provider is not None else JLCPCBCatalogProvider()
+    web_res = public_web_resolver if public_web_resolver is not None else PublicDistributorWebResolver()
+
+    tier3_sources: list[str] = []
+    tier3_conf = 0.0
+    tier3_desc = ""
+    tier3_context_parts: list[str] = []
+    tier3_is_catalog = False
+    tier3_is_sibling = False
+    tier3_detected_mpns: list[str] = []
+    datasheet_url = str(res.get("datasheet_url") or "")
+    trace_list = list(res.get("llm_trace") or [])
+    locked_by_official_api: set[str] = set()
+    got_official_complete = False
+
+    exact_rb_hit_pn = _lookup_pn_in_rulebook(clean_pn, rulebook=rulebook, exact_only=True) if clean_pn else None
+    locked_rb_mat = exact_rb_hit_pn[0] if exact_rb_hit_pn else None
+
+    if api_first or mat_type == "BİLİNMİYOR" or tier2_missing_core:
+        tier3_chain: list[tuple[str, Any, bool]] = [
+            ("digikey", dk, bool(dk.is_configured())),
+            ("mouser", ms, bool(ms.is_configured())),
+            ("jlcpcb", jlc, bool(jlc.is_configured())),
+            ("public_web", web_res, True),
+        ]
+
+        for prov_kind, provider_obj, is_enabled in tier3_chain:
+            if not is_enabled or not clean_pn:
+                continue
+            is_official = prov_kind in ("digikey", "mouser", "jlcpcb")
+
+            # Stop calling further APIs once an official structured catalog API gave complete specs
+            if got_official_complete:
+                break
+            # Only invoke slow/unstructured public_web fallback if official APIs failed AND specs are still missing
+            if not is_official:
+                still_need = (mat_type == "BİLİNMİYOR") or is_critical_spec_missing(
+                    mat_type, specs, is_text_empty=False, strict=True
+                )
+                if not still_need:
+                    break
+
+            try:
+                prov_res = provider_obj.lookup_part(lookup_pn, rulebook=rulebook)
+            except TypeError:
+                prov_res = provider_obj.lookup_part(lookup_pn)
+            except Exception:
+                prov_res = None
+            if not prov_res:
+                continue
+
+            returned_pn = str(prov_res.get("part_number") or "").strip()
+            if returned_pn and not matches_orderable_part(lookup_pn, returned_pn):
+                continue
+            src_name = str(prov_res.get("source") or prov_kind)
+            tier3_sources.append(src_name)
+            source_conf = float(prov_res.get("confidence") or 0.0)
+            tier3_conf = source_conf if len(tier3_sources) == 1 else min(tier3_conf, source_conf)
+            if prov_res.get("is_catalog"):
+                tier3_is_catalog = True
+            if prov_res.get("is_sibling_family"):
+                tier3_is_sibling = True
+            if prov_res.get("detected_part_numbers"):
+                for cand_m in prov_res["detected_part_numbers"]:
+                    if cand_m and cand_m not in tier3_detected_mpns:
+                        tier3_detected_mpns.append(cand_m)
+            if prov_res.get("family_context"):
+                tier3_context_parts.append(str(prov_res["family_context"]))
+            if prov_res.get("datasheet_url") and not datasheet_url:
+                datasheet_url = str(prov_res["datasheet_url"]).strip()
+            if prov_res.get("description"):
+                desc_s = str(prov_res["description"]).strip()
+                if not tier3_desc:
+                    tier3_desc = desc_s
+                tier3_context_parts.append(f"[{src_name}] Description: {desc_s}")
+            if prov_res.get("category"):
+                tier3_context_parts.append(f"[{src_name}] Category: {prov_res['category']}")
+            if prov_res.get("manufacturer"):
+                tier3_context_parts.append(f"[{src_name}] Manufacturer: {prov_res['manufacturer']}")
+            if isinstance(prov_res.get("raw_parameters"), dict) and prov_res["raw_parameters"]:
+                param_summary = "; ".join(f"{pk}: {pv}" for pk, pv in list(prov_res["raw_parameters"].items())[:12])
+                tier3_context_parts.append(f"[{src_name}] Parameters: {param_summary}")
+
+            api_mat = str(prov_res.get("material_type") or "").strip().upper()
+            if api_mat:
+                api_mat = NORMALIZE_VLM_TYPE.get(api_mat, api_mat)
+            if not override_mat and not locked_rb_mat and api_mat and api_mat != "BİLİNMİYOR":
+                if mat_type == "BİLİNMİYOR" or not mat_type or (is_official and tier2_missing_core):
+                    mat_type = api_mat
+
+            api_specs = prov_res.get("specs") or {}
+            for k, v in api_specs.items():
+                if k in ("material_type", "is_catalog"):
+                    continue
+                if v is None or str(v).strip() == "":
+                    continue
+                old_v = specs.get(k)
+                # Preserve DEKA rulebook value_pn / value_* identifiers if already known
+                if k in ("value_pn", "value_diode", "value_fet", "value_tra") and old_v:
+                    continue
+                # Preserve specific Tier 2 ICC type_interface over generic distributor categories ('Interface', 'Memory', 'USB to UART' vs 'USB to Serial UART')
+                if k == "type_interface" and old_v:
+                    old_ti_cf = _tr_fold(str(old_v))
+                    new_ti_cf = _tr_fold(str(v))
+                    if new_ti_cf in ("interface", "memory") or (old_ti_cf == "usb to serial uart" and new_ti_cf == "usb to uart"):
+                        continue
+                # Preserve more precise 3D inductor dimensions (e.g. 4.1x4.1x3.1mm) over 2D API footprint (4.1x4.1mm)
+                if k == "size_inductor" and old_v:
+                    old_dims = re.findall(r"\d+(?:\.\d+)?", str(old_v))
+                    new_dims = re.findall(r"\d+(?:\.\d+)?", str(v))
+                    if len(old_dims) >= 3 and len(new_dims) < 3:
+                        continue
+                # Preserve Automotive qualification from deterministic MPN series if API only says General/Consumer
+                if k == "special_def" and old_v and "automotive" in str(old_v).lower() and "automotive" not in str(v).lower():
+                    continue
+                # Manufacturer: preserve inline explicit brand hints and Epcos over TDK; prefer DEKA-recognized manufacturer
+                if k == "manufacturer":
+                    new_mfr = str(v).strip()
+                    if hinted_mfr and new_mfr.lower() != hinted_mfr.lower():
+                        continue
+                    if str(old_v or "").lower() == "epcos" and new_mfr.lower() == "tdk":
+                        continue
+                    new_code = _resolve_manufacturer_code(new_mfr, rulebook)
+                    old_code = _resolve_manufacturer_code(str(old_v or ""), rulebook)
+                    if old_v and old_code and not new_code:
+                        continue
+                    specs["manufacturer"] = new_mfr
+                    if new_code:
+                        specs["manufacturer_code"] = new_code
+                    if is_official:
+                        locked_by_official_api.add(k)
+                    trace_list.append({
+                        "attribute": k,
+                        "regex_val": old_v,
+                        "llm_val": new_mfr,
+                        "final_val": new_mfr,
+                        "reason": f"Distribütör API ({src_name}) üretici bilgisinden alındı",
+                        "source": "distributor_api",
+                    })
+                    continue
+
+                if not is_official and (k in locked_by_official_api or old_v):
+                    continue
+                # Official API takes priority unless already locked by an earlier official API (e.g. DigiKey > Mouser > JLCPCB)
+                if is_official and k in locked_by_official_api and old_v:
+                    continue
+                specs[k] = v
+                if k == "special_def" and str(v).upper() == "X5R" and specs.get("temperature") == "-55°C~+125°C":
+                    specs["temperature"] = "-55°C~+85°C"
+                if is_official:
+                    locked_by_official_api.add(k)
+                trace_list.append({
+                    "attribute": k,
+                    "regex_val": old_v,
+                    "llm_val": v,
+                    "final_val": v,
+                    "reason": f"Distribütör API ({src_name}) parametresinden alındı",
+                    "source": "distributor_api",
+                })
+
+            if not specs.get("manufacturer") and prov_res.get("manufacturer"):
+                m_val = str(prov_res["manufacturer"]).strip()
+                if m_val:
+                    specs["manufacturer"] = m_val
+                    m_code = _resolve_manufacturer_code(m_val, rulebook)
+                    if m_code:
+                        specs["manufacturer_code"] = m_code
+
+            if (
+                is_official
+                and not prov_res.get("is_sibling_family")
+                and mat_type != "BİLİNMİYOR"
+                and (
+                    prov_res.get("is_catalog")
+                    or not is_critical_spec_missing(mat_type, specs, is_text_empty=False, strict=True)
+                )
+            ):
+                got_official_complete = True
+
+    if tier3_sources:
+        if serial_counter is not None and str(serial_counter).strip():
+            specs["serial_counter"] = str(serial_counter).strip()
+        if datasheet_url:
+            specs["datasheet_url"] = datasheet_url
+        if mat_type == "ICC" and not specs.get("type_interface"):
+            from .providers import extract_icc_type_interface
+
+            ti_t3 = extract_icc_type_interface(
+                " ".join(tier3_context_parts) or tier3_desc,
+                part_number=lookup_pn,
+                rulebook=rulebook,
+            )
+            if ti_t3:
+                specs["type_interface"] = ti_t3
+
+        if rulebook is not None and mat_type != "BİLİNMİYOR":
+            mappings, suggested_desc, suggested_code = map_specs_to_erp(rulebook, mat_type, specs)
+        else:
+            mappings, suggested_desc, suggested_code = [], "", ""
+
+        rich_desc = build_rich_description(mat_type, specs, text=tier3_desc)
+        mat_type_name = MATERIAL_TYPE_NAMES.get(mat_type, mat_type)
+        conf_val = tier3_conf
+        primary_src = tier3_sources[0]
+
+        is_cat_res = bool(res.get("is_catalog") or tier3_is_catalog)
+        det_mpns = tier3_detected_mpns or list(res.get("detected_part_numbers") or [])
+        summary_msg = (
+            f"⚠️ {clean_pn} bir seri/katalog önekidir ({primary_src}): "
+            f"{len(det_mpns)} varyant bulundu. Kesin özellikler için tam parça kodunu seçin."
+            if is_cat_res
+            else f"🌐 Distribütör API ({primary_src}) ile çözümlendi: {mat_type_name} ({int(conf_val * 100)}% güven)."
+        )
+
+        res.update({
+            "material_type": mat_type,
+            "material_type_name": mat_type_name,
+            "inferred_mounting": str(specs.get("mounting") or "").strip(),
+            "confidence": round(conf_val, 2),
+            "suggested_description": suggested_desc,
+            "rich_description": rich_desc or suggested_desc,
+            "suggested_erp_code": suggested_code,
+            "erp_code": suggested_code,
+            "summary_text": summary_msg,
+            "analysis_method": "distributor_api",
+            "resolution_source": primary_src,
+            "datasheet_url": datasheet_url,
+            "is_catalog": is_cat_res,
+            "is_sibling_family": tier3_is_sibling,
+            "detected_part_numbers": det_mpns,
+            "llm_trace": trace_list,
+            "properties": [
+                {
+                    "attribute_name": p.attribute_name,
+                    "sort_no": p.sort_no,
+                    "extracted_value": p.extracted_value,
+                    "matched_erp_value": p.matched_erp_value,
+                    "erp_code": p.erp_code,
+                    "prefix": p.prefix,
+                    "status": p.status,
+                }
+                for p in mappings
+            ],
+            "_mappings": mappings,
+            "raw_specs": specs,
+            "specs": specs,
+        })
+
+        tier3_incomplete = (mat_type == "BİLİNMİYOR") or is_critical_spec_missing(
+            mat_type, specs, is_text_empty=False, strict=True
+        )
+        cc_precheck = cloud_client if cloud_client is not None else CloudLLMClient()
+        wants_cloud_enrichment = (
+            not tier3_is_catalog
+            and not tier3_incomplete
+            and bool(cc_precheck and cc_precheck.is_available())
+            and _is_tier3_enrichment_needed(mat_type, specs, mappings, rulebook)
+        )
+        if tier3_is_catalog or (not tier3_is_sibling and not tier3_incomplete and not wants_cloud_enrichment):
+            if _should_auto_cache(
+                auto_save_cache=auto_save_cache and not serial_counter,
+                active_store=active_store,
+                part_number=clean_pn,
+                material_type=mat_type,
+                material_type_override=material_type_override,
+                is_catalog=bool(res.get("is_catalog")),
+                specs=specs,
+                erp_code=suggested_code,
+                confidence=conf_val,
+                mappings=mappings,
+                rulebook=rulebook,
+            ):
+                active_store.upsert(
+                    part_number=clean_pn,
+                    material_type=mat_type,
+                    specs=_clean_specs_for_cache(specs, datasheet_url),
+                    erp_code=suggested_code,
+                    suggested_description=suggested_desc,
+                    rich_description=rich_desc or suggested_desc,
+                    confidence=conf_val,
+                    source=primary_src,
+                    is_verified=False,
+                )
+            return _attach_dictionary_gaps(res)
+
+    # If APIs missed completely, check if Tier 2 deterministic decoder already resolved full core specs
+    if not tier3_sources and mat_type != "BİLİNMİYOR" and not tier2_missing_core:
+        res["resolution_source"] = "mpn_decoder"
+        return _attach_dictionary_gaps(res)
+
+    # ── TIER 4: LLM Fallback (Cloud AI OpenAI/Gemini → Local Ollama) when APIs miss or are incomplete ──
+    tier3_context = "\n".join(tier3_context_parts)[:1500]
+    cc = cloud_client if cloud_client is not None else CloudLLMClient()
+    from .datasheet_research import research_enabled
+
+    research_mode = isinstance(cc, CloudLLMClient) and cc.provider == "gemini" and research_enabled()
+    llm_res: dict[str, Any] | None = None
+    llm_provider_label = ""
+    llm_source_tag = ""
+    llm_attempted = False
+    llm_fail_status = "offline"
+    tier3_had_complete_core = bool(
+        tier3_sources
+        and mat_type != "BİLİNMİYOR"
+        and not is_critical_spec_missing(mat_type, specs, is_text_empty=False, strict=True)
+    )
+
+    if research_mode and cc.is_available() and clean_pn:
+        llm_attempted = True
+        research = cc.research_part_number(
+            lookup_pn, store=active_store, datasheet_url=datasheet_url if not tier3_is_sibling else "",
+            manufacturer_hint=str(hinted_mfr or specs.get("manufacturer") or ""),
+            force_refresh=force_refresh,
+        )
+        res["datasheet_research"] = research
+        if research.get("status") == "verified":
+            candidate_type = str(research.get("material_type") or "")
+            if mat_type not in ("", "BİLİNMİYOR", candidate_type):
+                res["datasheet_research"] = {**research, "status": "conflict"}
+                llm_fail_status = "unrecognized"
+            elif research.get("part_number") and same_mpn(lookup_pn, research["part_number"]):
+                llm_res = research
+                llm_provider_label = f"Gemini üretici datasheet ({research.get('model', cc.model)})"
+                llm_source_tag = "gemini_datasheet"
+                datasheet_url = research["datasheet_url"]
+                tier3_is_sibling = False
+            else:
+                res["datasheet_research"] = {**research, "status": "conflict"}
+                llm_fail_status = "unrecognized"
+        else:
+            llm_fail_status = "unrecognized"
+    elif cc.is_available() and clean_pn:
+        llm_attempted = True
+        try:
+            if tier3_context:
+                llm_res = cc.resolve_part_number(
+                    lookup_pn,
+                    material_type_hint=mat_type if mat_type != "BİLİNMİYOR" else None,
+                    context_hint=tier3_context,
+                )
+            else:
+                llm_res = cc.resolve_part_number(
+                    lookup_pn,
+                    material_type_hint=mat_type if mat_type != "BİLİNMİYOR" else None,
+                )
+        except TypeError:
+            llm_res = cc.resolve_part_number(
+                lookup_pn,
+                material_type_hint=mat_type if mat_type != "BİLİNMİYOR" else None,
+            )
+        except Exception:
+            llm_res = None
+        if llm_res and llm_res.get("part_number") and not same_mpn(lookup_pn, llm_res["part_number"]):
+            llm_res = None
+            llm_fail_status = "unrecognized"
+        if llm_res:
+            llm_provider_label = f"Bulut AI ({cc.provider}/{cc.model})"
+            llm_source_tag = f"cloud_llm_{cc.provider}"
+        else:
+            cc_st = getattr(cc, "last_status", None)
+            if llm_fail_status == "unrecognized" or cc_st == "unrecognized":
+                llm_fail_status = "unrecognized"
+            elif cc_st == "timeout":
+                llm_fail_status = "timeout"
+            else:
+                llm_fail_status = "error"
+
+    if llm_res is None and clean_pn and not tier3_had_complete_core and not (research_mode and llm_attempted):
+        local_llm = vision_client if vision_client is not None else VisionLLMClient()
+        if local_llm is not None and local_llm.is_available() and hasattr(local_llm, "resolve_part_number"):
+            llm_attempted = True
+            try:
+                llm_res = local_llm.resolve_part_number(
+                    lookup_pn,
+                    material_type_hint=mat_type if mat_type != "BİLİNMİYOR" else None,
+                    context_hint=tier3_context or None,
+                )
+            except TypeError:
+                llm_res = local_llm.resolve_part_number(
+                    lookup_pn,
+                    material_type_hint=mat_type if mat_type != "BİLİNMİYOR" else None,
+                )
+            except Exception:
+                llm_res = None
+            if llm_res and llm_res.get("part_number") and not same_mpn(lookup_pn, llm_res["part_number"]):
+                llm_res = None
+                llm_fail_status = "unrecognized"
+            if llm_res:
+                llm_provider_label = "Yerel Ollama AI"
+                llm_source_tag = "local_ollama"
+            else:
+                loc_st = getattr(local_llm, "last_status", None)
+                if loc_st == "timeout":
+                    llm_fail_status = "timeout"
+                elif loc_st == "connection_error":
+                    llm_fail_status = "offline"
+                elif loc_st == "unrecognized":
+                    llm_fail_status = "unrecognized"
+                else:
+                    llm_fail_status = "error"
+
+    if llm_res:
+        c_mat = str(llm_res.get("material_type") or "").strip().upper()
+        if c_mat and not override_mat and (mat_type == "BİLİNMİYOR" or not mat_type):
+            norm_m = NORMALIZE_VLM_TYPE.get(c_mat, c_mat)
+            if norm_m != "BİLİNMİYOR":
+                mat_type = norm_m
+        c_specs = llm_res.get("specs") or {}
+        trace_list = list(res.get("llm_trace") or [])
+        for k, v in c_specs.items():
+            if k in ("material_type", "is_catalog", "manufacturer_code", "serial_counter", "datasheet_url"):
+                continue
+            if v is None or str(v).strip() == "":
+                continue
+            old_v = specs.get(k)
+            should_upgrade_3d = (
+                k == "size_inductor"
+                and old_v
+                and len(re.findall(r"\d+(?:\.\d+)?", str(old_v))) < 3
+                and len(re.findall(r"\d+(?:\.\d+)?", str(v))) >= 3
+            )
+            if not old_v or should_upgrade_3d or llm_source_tag == "gemini_datasheet":
+                specs[k] = v
+                trace_list.append({
+                    "attribute": k,
+                    "regex_val": old_v,
+                    "llm_val": v,
+                    "final_val": v,
+                    "reason": f"{llm_provider_label} katalog bilgisinden çözümledi",
+                    "source": "manufacturer_datasheet" if llm_source_tag == "gemini_datasheet" else ("llm_override" if old_v else "llm_filled_empty"),
+                })
+        if llm_res.get("manufacturer"):
+            from .providers import _normalize_mfr_name
+
+            raw_m_val = str(llm_res["manufacturer"]).strip()
+            m_val = _normalize_mfr_name(raw_m_val) or raw_m_val
+            old_mfr = str(specs.get("manufacturer") or "").strip()
+            old_code = specs.get("manufacturer_code") or _resolve_manufacturer_code(old_mfr, rulebook)
+            new_code = _resolve_manufacturer_code(m_val, rulebook)
+            skip_epcos_to_tdk = old_mfr.lower() == "epcos" and m_val.lower() == "tdk"
+            if m_val and not hinted_mfr and not skip_epcos_to_tdk and (
+                llm_source_tag == "gemini_datasheet" or not old_mfr or (not old_code and new_code)
+            ):
+                specs["manufacturer"] = m_val
+                specs.pop("manufacturer_code", None)
+                if new_code:
+                    specs["manufacturer_code"] = new_code
+                trace_list.append({
+                    "attribute": "manufacturer",
+                    "regex_val": old_mfr or None,
+                    "llm_val": m_val,
+                    "final_val": m_val,
+                    "reason": f"{llm_provider_label} üreticiyi DEKA sözlüğüyle eşledi",
+                    "source": "llm_override" if old_mfr else "llm_filled_empty",
+                })
+        if serial_counter is not None and str(serial_counter).strip():
+            specs["serial_counter"] = str(serial_counter).strip()
+        if datasheet_url:
+            specs["datasheet_url"] = datasheet_url
+
+        if rulebook is not None and mat_type != "BİLİNMİYOR":
+            mappings, suggested_desc, suggested_code = map_specs_to_erp(rulebook, mat_type, specs)
+        else:
+            mappings, suggested_desc, suggested_code = [], "", ""
+
+        rich_desc = build_rich_description(mat_type, specs, text=tier3_desc)
+        mat_type_name = MATERIAL_TYPE_NAMES.get(mat_type, mat_type)
+        conf_val = float(llm_res.get("confidence") or 0.0)
+        if tier3_sources:
+            conf_val = min(conf_val, tier3_conf)
+        if tier3_is_sibling:
+            conf_val = min(conf_val, 0.84)
+        det_mpns = tier3_detected_mpns or list(res.get("detected_part_numbers") or [])
+
+        res.update({
+            "material_type": mat_type,
+            "material_type_name": mat_type_name,
+            "inferred_mounting": str(specs.get("mounting") or "").strip(),
+            "confidence": round(conf_val, 2),
+            "suggested_description": suggested_desc,
+            "rich_description": rich_desc or suggested_desc,
+            "suggested_erp_code": suggested_code,
+            "erp_code": suggested_code,
+            "summary_text": f"🧠 {llm_provider_label} ile çözümlendi: {mat_type_name} ({int(conf_val * 100)}% güven).",
+            "analysis_method": "hybrid_llm",
+            "llm_status": "active",
+            "resolution_source": llm_source_tag,
+            "datasheet_url": datasheet_url,
+            "detected_part_numbers": det_mpns,
+            "is_sibling_family": tier3_is_sibling,
+            "llm_trace": trace_list,
+            "llm_specs": c_specs,
+            "properties": [
+                {
+                    "attribute_name": p.attribute_name,
+                    "sort_no": p.sort_no,
+                    "extracted_value": p.extracted_value,
+                    "matched_erp_value": p.matched_erp_value,
+                    "erp_code": p.erp_code,
+                    "prefix": p.prefix,
+                    "status": p.status,
+                }
+                for p in mappings
+            ],
+            "_mappings": mappings,
+            "raw_specs": specs,
+            "specs": specs,
+        })
+        if tier3_sources and llm_source_tag != "gemini_datasheet" and _should_auto_cache(
+            auto_save_cache=auto_save_cache and not serial_counter,
+            active_store=active_store,
+            part_number=clean_pn,
+            material_type=mat_type,
+            material_type_override=material_type_override,
+            is_catalog=bool(res.get("is_catalog")),
+            specs=specs,
+            erp_code=suggested_code,
+            confidence=conf_val,
+            mappings=mappings,
+            rulebook=rulebook,
+        ):
+            active_store.upsert(
+                part_number=clean_pn,
+                material_type=mat_type,
+                specs=_clean_specs_for_cache(specs, datasheet_url),
+                erp_code=suggested_code,
+                suggested_description=suggested_desc,
+                rich_description=rich_desc or suggested_desc,
+                confidence=conf_val,
+                source=llm_source_tag,
+                is_verified=False,
+            )
+        return _attach_dictionary_gaps(res)
+
+    # Tier 4 was needed (missing critical specs or unknown part), and LLM did not resolve it:
+    # NEVER leave misleading 'standby' ("Kural Motoru Yeterli") on an unresolved/incomplete part!
+    res["llm_status"] = llm_fail_status if llm_attempted else "offline"
+
+    if res.get("material_type") == "BİLİNMİYOR":
+        res["summary_text"] = (
+            f"⚠️ '{clean_pn}' kodu yerel hafıza, kural motoru ve distribütör kataloglarında bulunamadı "
+            "(müşteri/OEM iç kodu veya standart dışı parça olabilir). "
+            "PDF datasheet yükleyebilir veya aşağıdan elle tanımlayıp Golden Record olarak kaydedebilirsiniz."
+        )
+    return _attach_dictionary_gaps(res)
 
 
 def analyze_single_datasheet(
@@ -5621,15 +8828,93 @@ def analyze_single_datasheet(
     rulebook: RuleBook,
     part_number_override: str | None = None,
     material_type_override: str | None = None,
+    store: Any | None = None,
+    use_cache: bool = False,
+    force_refresh: bool = False,
+    auto_save_cache: bool = True,
 ) -> DatasheetAnalysisResult:
-    """Analyze a single datasheet PDF and map its properties to DEKA ERP format."""
-    res = analyze_datasheet(
-        stream_or_path=file_bytes,
-        part_number=part_number_override,
-        material_type_override=material_type_override,
-        rulebook=rulebook,
-        filename=filename,
-    )
+    """Analyze a single datasheet PDF (or MPN-only query when `file_bytes` is empty) and map to DEKA ERP."""
+    from .component_store import get_default_component_store
+
+    active_store = store if store is not None else (get_default_component_store() if use_cache else None)
+    effective_pn = (part_number_override or Path(filename).stem).strip()
+    effective_pn = re.sub(r"\.pdf$", "", effective_pn, flags=re.I).strip()
+
+    if not file_bytes and use_cache and effective_pn:
+        res = analyze_part_number(
+            effective_pn,
+            material_type_override=material_type_override,
+            rulebook=rulebook,
+            store=active_store,
+            auto_save_cache=auto_save_cache,
+            force_refresh=force_refresh,
+        )
+        res["filename"] = filename or res.get("filename", f"{effective_pn} (MPN)")
+    else:
+        # Check the uploaded identity locally before using a previously approved card.
+        cached = active_store.get(effective_pn) if use_cache and not force_refresh and active_store else None
+        used_golden = False
+        res = analyze_datasheet(
+            stream_or_path=file_bytes,
+            part_number=part_number_override,
+            material_type_override=material_type_override,
+            rulebook=rulebook,
+            filename=filename,
+            allow_llm=not (cached and cached.is_verified),
+        )
+        discovered_pn = str(res.get("part_number") or "").strip()
+        if (
+            use_cache
+            and not force_refresh
+            and active_store is not None
+            and discovered_pn
+            and not res.get("is_catalog")
+            and not res.get("error")
+        ):
+            # Catalog-named PDF revealed a genuine MPN; check if a Golden Record exists for it
+            stored_disc = cached if discovered_pn == effective_pn else active_store.get(discovered_pn)
+            if stored_disc is not None and stored_disc.is_verified:
+                res = analyze_part_number(
+                    discovered_pn,
+                    material_type_override=material_type_override,
+                    rulebook=rulebook,
+                    store=active_store,
+                    auto_save_cache=False,
+                    force_refresh=False,
+                )
+                res["filename"] = filename
+                used_golden = True
+
+        if (
+            not used_golden
+            and not res.get("error")
+            and use_cache
+            and _should_auto_cache(
+                auto_save_cache=auto_save_cache,
+                active_store=active_store,
+                part_number=discovered_pn,
+                material_type=str(res.get("material_type") or ""),
+                material_type_override=material_type_override,
+                is_catalog=bool(res.get("is_catalog")),
+                specs=res.get("specs") or {},
+                erp_code=str(res.get("suggested_erp_code") or ""),
+                confidence=float(res.get("confidence", 0.0)),
+                mappings=res["_mappings"],
+                rulebook=rulebook,
+            )
+        ):
+            active_store.upsert(
+                part_number=discovered_pn,
+                material_type=res["material_type"],
+                specs=_clean_specs_for_cache(res["specs"], str(res.get("datasheet_url") or "")),
+                erp_code=res["suggested_erp_code"],
+                suggested_description=res["suggested_description"],
+                rich_description=res["rich_description"],
+                confidence=float(res["confidence"]),
+                source="pdf_analysis",
+                is_verified=False,
+            )
+
     return DatasheetAnalysisResult(
         filename=res["filename"],
         part_number=res["part_number"],
@@ -5653,118 +8938,169 @@ def analyze_single_datasheet(
         llm_trace=res.get("llm_trace", []),
         llm_specs=res.get("llm_specs", {}),
         regex_specs=res.get("regex_specs", {}),
+        is_verified=bool(res.get("is_verified", False)),
+        resolution_source=str(res.get("resolution_source") or res.get("analysis_method", "")),
+        datasheet_url=str(res.get("datasheet_url", "")),
+        suggested_erp_template=str(res.get("suggested_erp_template") or res.get("suggested_erp_code", "")),
+        dictionary_gaps=list(res.get("dictionary_gaps") or []),
+        is_sibling_family=bool(res.get("is_sibling_family")),
+        datasheet_research=dict(res.get("datasheet_research") or {}),
     )
 
 
-def generate_datasheet_excel_report(analyses: list[DatasheetAnalysisResult], output_path: Path) -> None:
-    """Generate a clean, styled Excel report with DEKA colors for datasheet analyses."""
+def generate_datasheet_excel_report(analyses: list[DatasheetAnalysisResult], output_path: Path | str) -> None:
+    """Generate a clean, formula-safe, styled Excel report with DEKA colors for datasheet analyses."""
+    out_path = Path(output_path)
     wb = Workbook()
-    
-    # ── Sheet 1: Genel Özet (Summary) ──
-    ws_summary = wb.active
-    ws_summary.title = "Datasheet ERP Eşleme Özeti"
-    
-    header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    header_fill = PatternFill(start_color="CA130D", end_color="CA130D", fill_type="solid")  # DEKA Red
-    thin_border = Border(
-        left=Side(style="thin", color="CCCCCC"),
-        right=Side(style="thin", color="CCCCCC"),
-        top=Side(style="thin", color="CCCCCC"),
-        bottom=Side(style="thin", color="CCCCCC"),
-    )
-    align_center = Alignment(horizontal="center", vertical="center")
-    align_left = Alignment(horizontal="left", vertical="center")
+    try:
+        # ── Sheet 1: Genel Özet (Summary) ──
+        ws_summary = wb.active
+        ws_summary.title = "Datasheet ERP Eşleme Özeti"
 
-    headers_summary = [
-        "No",
-        "Dosya Adı",
-        "Part Number",
-        "Malzeme Tipi",
-        "Montaj (TH/SMD)",
-        "Önerilen ERP Kodu",
-        "Zengin Mühendislik Açıklaması",
-        "Sözlük ERP Açıklaması",
-        "Güven Skoru",
-        "Sayfa Sayısı",
-        "Eşleşen Özellik Sayısı",
-    ]
-    ws_summary.append(headers_summary)
-    for col_idx in range(1, len(headers_summary) + 1):
-        cell = ws_summary.cell(row=1, column=col_idx)
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = align_center
-        cell.border = thin_border
+        header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="CA130D", end_color="CA130D", fill_type="solid")  # DEKA Red
+        thin_border = Border(
+            left=Side(style="thin", color="CCCCCC"),
+            right=Side(style="thin", color="CCCCCC"),
+            top=Side(style="thin", color="CCCCCC"),
+            bottom=Side(style="thin", color="CCCCCC"),
+        )
+        align_center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        align_left = Alignment(horizontal="left", vertical="center", wrap_text=True)
 
-    # ── Sheet 2: Detaylı Özellikler (Properties Breakdown) ──
-    ws_details = wb.create_sheet(title="Özellik Eşleme Detayları")
-    headers_details = [
-        "Part Number",
-        "Malzeme Tipi",
-        "ERP Özellik Adı",
-        "SORTNO",
-        "Datasheet Değeri",
-        "Eşleşen ERP Açıklaması (VALUE AÇIKLAMASI)",
-        "ERP Değer Kodu (VALUE)",
-        "ERP Prefix",
-        "Eşleşme Durumu",
-    ]
-    ws_details.append(headers_details)
-    for col_idx in range(1, len(headers_details) + 1):
-        cell = ws_details.cell(row=1, column=col_idx)
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = align_center
-        cell.border = thin_border
-
-    # Fill data
-    for idx, item in enumerate(analyses, start=1):
-        # Summary row
-        ws_summary.append([
-            idx,
-            item.filename,
-            item.part_number,
-            item.material_type_name,
-            item.inferred_mounting,
-            item.suggested_erp_code,
-            item.rich_description or item.suggested_description,
-            item.suggested_description,
-            f"{int(item.confidence * 100)}%",
-            item.page_count,
-            len([p for p in item.properties if p.status == "TAM EŞLEŞTİ"]),
-        ])
-        s_row = ws_summary.max_row
+        headers_summary = [
+            "No",
+            "Dosya Adı",
+            "Part Number",
+            "Malzeme Tipi",
+            "Montaj (TH/SMD)",
+            "Önerilen ERP Kodu",
+            "Zengin Mühendislik Açıklaması",
+            "Sözlük ERP Açıklaması",
+            "Güven Skoru",
+            "Sayfa Sayısı",
+            "Eşleşen Özellik Sayısı",
+            "Kaynak",
+            "Onaylı",
+            "Durum / Hata",
+        ]
+        ws_summary.append(headers_summary)
         for col_idx in range(1, len(headers_summary) + 1):
-            cell = ws_summary.cell(row=s_row, column=col_idx)
+            cell = ws_summary.cell(row=1, column=col_idx)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = align_center
             cell.border = thin_border
-            cell.alignment = align_center if col_idx in (1, 4, 5, 8, 9, 10) else align_left
 
-        # Details rows
-        for p in item.properties:
-            ws_details.append([
-                item.part_number,
-                item.material_type,
-                p.attribute_name,
-                p.sort_no,
-                p.extracted_value,
-                p.matched_erp_value,
-                p.erp_code,
-                p.prefix,
-                p.status,
+        # ── Sheet 2: Detaylı Özellikler (Properties Breakdown) ──
+        ws_details = wb.create_sheet(title="Özellik Eşleme Detayları")
+        headers_details = [
+            "No",
+            "Dosya Adı",
+            "Part Number",
+            "Malzeme Tipi",
+            "ERP Özellik Adı",
+            "SORTNO",
+            "Datasheet Değeri",
+            "Eşleşen ERP Açıklaması (VALUE AÇIKLAMASI)",
+            "ERP Değer Kodu (VALUE)",
+            "ERP Prefix",
+            "Eşleşme Durumu",
+        ]
+        ws_details.append(headers_details)
+        for col_idx in range(1, len(headers_details) + 1):
+            cell = ws_details.cell(row=1, column=col_idx)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = align_center
+            cell.border = thin_border
+
+        # Fill data
+        for idx, item in enumerate(analyses, start=1):
+            matched_count = len(
+                [p for p in item.properties if p.status in ("TAM EŞLEŞTİ", "YAKIN EŞLEŞTİ")]
+            )
+            status_note = item.erp_status
+            ws_summary.append([
+                idx,
+                _sanitize_excel_cell(item.filename),
+                _sanitize_excel_cell(item.part_number),
+                _sanitize_excel_cell(item.material_type_name),
+                _sanitize_excel_cell(item.inferred_mounting),
+                _sanitize_excel_cell(item.suggested_erp_code),
+                _sanitize_excel_cell(item.rich_description or item.suggested_description),
+                _sanitize_excel_cell(item.suggested_description),
+                f"{int((item.confidence or 0.0) * 100)}%",
+                item.page_count,
+                matched_count,
+                _sanitize_excel_cell(item.resolution_source or item.analysis_method),
+                "Evet" if item.is_verified else "Hayır",
+                _sanitize_excel_cell(status_note),
             ])
-            d_row = ws_details.max_row
-            for col_idx in range(1, len(headers_details) + 1):
-                cell = ws_details.cell(row=d_row, column=col_idx)
+            s_row = ws_summary.max_row
+            for col_idx in range(1, len(headers_summary) + 1):
+                cell = ws_summary.cell(row=s_row, column=col_idx)
                 cell.border = thin_border
-                cell.alignment = align_center if col_idx in (2, 4, 7, 8, 9) else align_left
+                cell.alignment = (
+                    align_center if col_idx in (1, 4, 5, 9, 10, 11, 12, 13) else align_left
+                )
 
-    # Auto column width
-    for ws in (ws_summary, ws_details):
-        for col in ws.columns:
-            max_len = max(len(str(cell.value or "")) for cell in col)
-            col_letter = col[0].column_letter
-            ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 60)
+            # Details rows
+            for p in item.properties:
+                ws_details.append([
+                    idx,
+                    _sanitize_excel_cell(item.filename),
+                    _sanitize_excel_cell(item.part_number),
+                    _sanitize_excel_cell(item.material_type),
+                    _sanitize_excel_cell(p.attribute_name),
+                    p.sort_no,
+                    _sanitize_excel_cell(p.extracted_value),
+                    _sanitize_excel_cell(p.matched_erp_value),
+                    _sanitize_excel_cell(p.erp_code),
+                    _sanitize_excel_cell(p.prefix),
+                    _sanitize_excel_cell(p.status),
+                ])
+                d_row = ws_details.max_row
+                for col_idx in range(1, len(headers_details) + 1):
+                    cell = ws_details.cell(row=d_row, column=col_idx)
+                    cell.border = thin_border
+                    cell.alignment = (
+                        align_center if col_idx in (1, 4, 6, 9, 10, 11) else align_left
+                    )
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(output_path)
-    wb.close()
+        sheets = [ws_summary, ws_details]
+        if any(item.datasheet_research for item in analyses):
+            ws_sources = wb.create_sheet(title="Üretici Datasheet Kanıtları")
+            ws_sources.append(["Part Number", "Durum", "Model", "PDF URL", "Özellik", "Değer", "Sayfa", "Kanıt"])
+            for item in analyses:
+                research = item.datasheet_research
+                if not research:
+                    continue
+                evidence = research.get("evidence") or {"": {}}
+                for attribute, field_evidence in evidence.items():
+                    ws_sources.append([
+                        _sanitize_excel_cell(item.part_number),
+                        _sanitize_excel_cell(research.get("status", "")),
+                        _sanitize_excel_cell(research.get("model", "")),
+                        _sanitize_excel_cell(research.get("datasheet_url", "")),
+                        _sanitize_excel_cell(attribute),
+                        _sanitize_excel_cell(field_evidence.get("value", "")),
+                        field_evidence.get("page"),
+                        _sanitize_excel_cell(field_evidence.get("quote", "")),
+                    ])
+            for cell in ws_sources[1]:
+                cell.font = header_font
+                cell.fill = header_fill
+            sheets.append(ws_sources)
+
+        # Auto column width
+        for ws in sheets:
+            for col in ws.columns:
+                max_len = max(len(str(cell.value or "")) for cell in col)
+                col_letter = col[0].column_letter
+                ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 60)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(out_path)
+    finally:
+        wb.close()

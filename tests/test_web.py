@@ -376,8 +376,9 @@ def test_index_html_contains_llm_accordion_template():
     assert "llm-trace-accordion" in page.text
     assert "Yapay Zeka (LLM) & Karar Geçmişi" in page.text
     assert "llm-trace-summary" in page.text
-    assert "🟢 LLM Aktif (Doğrulandı)" in page.text
-    assert "🔵 Standby (Kural Motoru Yeterli)" in page.text
+    assert "LLM Aktif (Doğrulandı)" not in page.text
+    assert "LLM kullanıldı" in page.text
+    assert "LLM kullanılmadı" in page.text
     assert "⏱️ Zaman Aşımı" in page.text
     assert "🟡 Ollama Kapalı (Deterministik Mod)" in page.text
     assert "(Tıklayarak inceleyin)" in page.text
@@ -480,5 +481,114 @@ def test_web_preserves_subfolder_prefix_on_duplicate_filenames():
     assert data["clean_count"] == 1
 
 
+def test_datasheet_analyze_mpn_only_without_pdf(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEKA_COMPONENT_DB", str(tmp_path / "mpn_only.db"))
+    client = TestClient(app)
+
+    # 1. Single MPN without PDF upload
+    resp = client.post(
+        "/api/datasheet-analyze",
+        data={"part_number": "RC0805FR-0710KL"},
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["total_count"] == 1
+    item = payload["analyses"][0]
+    assert item["part_number"] == "RC0805FR-0710KL"
+    assert item["material_type"] == "RES"
+    assert item["erp_code"].startswith("RES")
+    assert payload["report_download_url"].startswith("/api/datasheet-report/")
+
+    # 2. Batch MPNs (newline/comma separated) without PDF upload
+    resp_batch = client.post(
+        "/api/datasheet-analyze",
+        data={"part_number": "RC0805FR-0710KL\nCL21B104KBCNNNC"},
+    )
+    assert resp_batch.status_code == 200
+    batch_data = resp_batch.json()
+    assert batch_data["total_count"] == 2
+    assert batch_data["analyses"][0]["material_type"] == "RES"
+    assert batch_data["analyses"][1]["material_type"] == "CAP"
 
 
+def test_component_library_verify_list_delete_and_system_status(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEKA_COMPONENT_DB", str(tmp_path / "library_api.db"))
+    client = TestClient(app)
+
+    # 1. System status check
+    status_resp = client.get("/api/system/status")
+    assert status_resp.status_code == 200
+    st_data = status_resp.json()
+    assert "memory_db" in st_data
+    assert st_data["memory_db"]["total_count"] == 0
+
+    # 2. Verify & save a component to memory
+    verify_resp = client.post(
+        "/api/components/verify",
+        json={
+            "part_number": "90325-0004",
+            "material_type": "CON",
+            "specs": {
+                "mounting": "TH",
+                "type_connector": "Wire to Board Konnektör",
+                "pin_type": "Erkek",
+                "pitch": "1.27mm",
+                "pin_number": "4 pin",
+                "angle": "180°(Dik)",
+                "manufacturer": "Molex",
+            },
+            "serial_counter": "0315",
+            "notes": "Test onaylı kayıt",
+        },
+    )
+    assert verify_resp.status_code == 200
+    v_data = verify_resp.json()
+    assert v_data["component"]["erp_code"] == "CONTADAO0420315-MO"
+    assert v_data["component"]["is_verified"] is True
+    assert v_data["stats"]["verified_count"] == 1
+
+    # 3. Querying /api/datasheet-analyze for 90325-0004 now returns the Golden Record from memory_cache
+    analyze_resp = client.post(
+        "/api/datasheet-analyze",
+        data={"part_number": "90325-0004"},
+    )
+    assert analyze_resp.status_code == 200
+    a_item = analyze_resp.json()["analyses"][0]
+    assert a_item["analysis_method"] == "memory_cache"
+    assert a_item["erp_status"] == "Onaylı"
+    assert a_item["erp_complete"] is True
+    assert a_item["is_verified"] is True
+    assert a_item["erp_code"] == "CONTADAO0420315-MO"
+
+    # 4. List/search components
+    list_resp = client.get("/api/components?q=90325")
+    assert list_resp.status_code == 200
+    items = list_resp.json()["items"]
+    assert len(items) == 1
+    assert items[0]["part_number"] == "90325-0004"
+
+    # 5. Delete component
+    del_resp = client.delete("/api/components/90325-0004")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted"] is True
+    assert del_resp.json()["stats"]["total_count"] == 0
+
+
+
+
+
+
+
+def test_index_html_renders_v3_dual_mode_and_memory_library():
+    page = _request("GET", "/")
+    assert page.status_code == 200
+    assert 'id="system-status-bar"' in page.text
+    assert 'id="ds-mpn-input"' in page.text
+    assert 'id="component-library-section"' in page.text
+    assert "Golden Record" in page.text
+    assert "btn-save-golden" in page.text
+    assert "btn-lib-analyze" in page.text
+    assert "ds-batch-table" in page.text
+    assert "Hızlı Örnekler:" not in page.text
+    assert "RC0805FR-0710KL" not in page.text
+    assert "CL21B104KBCNNNC" not in page.text

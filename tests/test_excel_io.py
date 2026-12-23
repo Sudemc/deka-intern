@@ -648,4 +648,23 @@ def test_is_dnp_row():
     assert is_dnp_row("RC0402", "10K", "", "", "R1", "1")[0] is False
 
 
+def test_extracts_project_name_metadata_from_bom_sheet(tmp_path):
+    path = tmp_path / "feka_ebom.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "E-BOM"
+    sheet.append(["NO", "Part Number", "Description", "Quantity", "Designator"])
+    sheet.append([1, "AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 1, "C1"])
+    sheet.append([None, None, None, None, None])
+    sheet.append(["Project Name", "MAN RL Upper & SchoolBus StopTail1", None, None, None])
+    sheet.append(["Revision Number", "C Sample Rev02", None, None, None])
+    workbook.save(path)
+    workbook.close()
+
+    rows = read_customer_bom(path, sheet_name="E-BOM")
+    assert len(rows) == 1
+    assert rows[0].source_project == "MAN RL Upper & SchoolBus StopTail1"
+
+
+
 

@@ -216,8 +216,8 @@ _HEADER_ALIASES = {
     "value": {
         "value", "val", "description", "desc", "spec", "specification", "details",
         "comment", "comments", "device", "part name", "device description",
-        "aciklama", "deger", "tanim", "stok adi", "malzeme adi", "eleman degeri",
-        "teknik ozellik", "malzeme tanimi",
+        "aciklama", "aciklamalar", "designation", "deger", "tanim", "stok adi",
+        "malzeme adi", "eleman degeri", "teknik ozellik", "malzeme tanimi",
     },
     "part_number": {
         "part number", "part no", "part n", "p n", "pn", "mpn",
@@ -247,6 +247,7 @@ _HEADER_ALIASES = {
         "fitted", "placement", "variant", "dizim", "dizim durumu",
         "montaj durumu", "dizgi durumu", "montajdurumu", "dizgidurumu",
         "process", "proses", "islem", "islem tipi", "process type",
+        "yorum", "yorumlar", "dairysense yorum",
     },
     "material_type": {
         "material type", "materialtype", "malzeme tipi", "malzemetipi",
@@ -581,7 +582,7 @@ def split_references(s: str) -> list[str]:
         return []
     s_norm = _RANGE_SPACE_RE.sub(r"\1\2\3", s)
     cleaned = re.sub(r"\([^\)]*\)|\[[^\]]*\]", " ", s_norm)
-    tokens_cand = [t.strip(" -_:,;()[]") for t in re.split(r"[,;|\s/]+", cleaned) if t.strip()]
+    tokens_cand = [t.strip(" -_:,;()[]'\"`") for t in re.split(r"[,;|\s/]+", cleaned) if t.strip()]
     if any(_is_ref_like(t) for t in tokens_cand):
         target_s = cleaned
     else:
@@ -589,12 +590,12 @@ def split_references(s: str) -> list[str]:
     raw_tokens = [t.strip() for t in re.split(r"[,;|\s/]+", target_s) if t.strip()]
     refs: list[str] = []
     for tok in raw_tokens:
-        tok_clean = tok.strip(" -_:,;()[]")
+        tok_clean = tok.strip(" -_:,;()[]'\"`")
         if not tok_clean:
             continue
         expanded = expand_ref_range(tok_clean)
         for r in expanded:
-            r_clean = r.strip(" -_:,;()[]")
+            r_clean = r.strip(" -_:,;()[]'\"`")
             if not r_clean or r_clean in refs:
                 continue
             if r_clean.upper() == "PCB":
@@ -658,6 +659,32 @@ _TERMINAL_SECTION_KEYWORDS = (
     "revizyon tarihcesi", "revizyon tarihçesi", "revize eden", "onaylayan",
     "dokuman no", "döküman no", "doc no", "form no", "kalite kontrol",
 )
+
+
+_PROJECT_NAME_LABELS = {
+    "project name", "project", "proje adi", "board name", "kart adi",
+    "pcb name", "pcb design", "module name", "modul adi", "assembly name",
+}
+
+
+def _extract_sheet_project_name(rows: list[tuple[Any, ...]]) -> str:
+    """Extract board/project title from metadata key-value rows (header or footer)."""
+    for values in rows:
+        if _is_bom_header_row(values):
+            continue
+        for idx, cell in enumerate(values):
+            if _normalize_header(cell) not in _PROJECT_NAME_LABELS:
+                continue
+            for val in values[idx + 1 : idx + 4]:
+                text = _string_value(val).strip()
+                if not text or text.lower() == "nan":
+                    continue
+                if _normalize_header(text) in _PROJECT_NAME_LABELS or _is_date_like(text):
+                    break
+                if re.fullmatch(r"\d+(?:[.,]\d+)?", text):
+                    continue
+                return text
+    return ""
 
 
 def _is_terminal_section_row(values: list[Any] | tuple[Any, ...]) -> bool:
@@ -947,7 +974,10 @@ def _validate_headers(
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         worksheet = workbook[resolved_sheet]
-        header_values = [cell.value for cell in next(worksheet.iter_rows(max_row=1))]
+        first_row = next(worksheet.iter_rows(max_row=1), None)
+        if first_row is None:
+            raise ValueError(f"Workbook '{path}', worksheet '{resolved_sheet}' is empty.")
+        header_values = [cell.value for cell in first_row]
     finally:
         workbook.close()
 
@@ -1012,7 +1042,9 @@ def read_customer_bom(
 
     workbook_path = Path(path)
     if mapping is not None:
-        resolved_sheet, columns = _validate_headers(workbook_path, sheet_name, mapping)
+        resolved_sheet, columns = _validate_headers(
+            workbook_path, sheet_name if sheet_name is not None else 0, mapping
+        )
         dataframe = pd.read_excel(
             workbook_path,
             sheet_name=resolved_sheet,
@@ -1077,6 +1109,7 @@ def read_customer_bom(
         dtype=object,
     )
     all_raw_rows = list(dataframe.itertuples(index=False, name=None))
+    sheet_project = _extract_sheet_project_name(all_raw_rows)
     current_layout: tuple[dict[str, Any], list[Any], list[int], int] | None = None
     rows = []
     _METADATA_ROW_KEYWORDS = (
@@ -1201,7 +1234,8 @@ def read_customer_bom(
             for emb in extract_embedded_part_numbers(part_str):
                 if _explicit_code_like(emb) and not any(c.value == emb for c in candidates):
                     candidates.append(PartNumberCandidate(emb, "Embedded Ref Note"))
-        if (qty is None or str(qty).strip() == "" or str(qty).lower() == "nan") and part_str:
+        parsed_q = parse_numeric_qty(qty)
+        if (parsed_q is None) and part_str:
             refs = split_references(part_str)
             if refs:
                 qty = len(refs)
@@ -1253,6 +1287,7 @@ def read_customer_bom(
                 source_row=row_idx + 1,
                 source_sheet=str(resolved_sheet),
                 source_file=workbook_path.name,
+                source_project=sheet_project,
                 status=status_str,
                 material_type=_string_value(material_type).strip(),
             )
@@ -1261,7 +1296,7 @@ def read_customer_bom(
     # Fallback to single-pass _auto_layout if no rows were parsed
     if not rows:
         resolved_sheet, header_row, raw_headers, detected, code_columns = _auto_layout(
-            workbook_path, sheet_name
+            workbook_path, resolved_sheet
         )
         dataframe = pd.read_excel(
             workbook_path,
@@ -1352,6 +1387,7 @@ def read_customer_bom(
                     source_row=header_row + dataframe_index + 2,
                     source_sheet=str(resolved_sheet),
                     source_file=workbook_path.name,
+                    source_project=sheet_project,
                     status=stat_str,
                     material_type=_string_value(get_value("material_type")).strip(),
                 )
@@ -1430,6 +1466,8 @@ def _select_customer_sheet(path: Path) -> str:
     """Choose the worksheet most likely to contain the BOM table, not its cover."""
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
+        if not workbook.sheetnames:
+            raise ValueError(f"Workbook '{path}' contains no worksheets.")
         best_sheet = workbook.sheetnames[0]
         best_score = -1
         for worksheet in workbook.worksheets:

@@ -157,3 +157,19 @@ def test_mohms_plural_parsed_as_megohm():
     erp = 'SMD 0603 Package, 1M, %0.1, 1/10W, Thin Film, General, Yageo'
     issues = compare_descriptions(cust, erp, mpn_matched=True)
     assert issues == []
+
+
+def test_minimum_voltage_specification_satisfied_by_higher_erp_voltage():
+    from bom_enricher.semantic_parser import compare_descriptions
+    # Customer asks for minimum 35V ("35V ve üzeri olmalı"), ERP provides 50V -> Valid, 0 issues
+    issues_35v = compare_descriptions("47uF - 35V ve üzeri olmalı", "SMD Aluminium Elec., 47uF, 50V", mpn_matched=True)
+    assert issues_35v == []
+
+    # Customer asks for minimum 200V ("200V üzeri olmalı."), ERP provides 630V -> Valid, 0 issues
+    issues_200v = compare_descriptions("1210B473K631NT 47nF - 200V üzeri olmalı.", "SMD 1210 Package, 47nF, 630V", mpn_matched=True)
+    assert issues_200v == []
+
+    # But if ERP provides LOWER voltage (e.g. 25V < 35V), it MUST still trigger contradiction
+    issues_lower = compare_descriptions("47uF - 35V ve üzeri olmalı", "SMD Aluminium Elec., 47uF, 25V", mpn_matched=True)
+    assert any("Voltaj farklı" in iss for iss in issues_lower)
+

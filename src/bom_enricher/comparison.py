@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
+from threading import Lock
 import unicodedata
 
 import pandas as pd
@@ -86,6 +87,7 @@ class PartRecord:
     duplicate: bool = False
     source_file: str = ""
     source_sheet: str = ""
+    source_project: str = ""
     source_breakdown: str = ""
     unmapped_prefix: bool = False
     all_codes: tuple[str, ...] = ()
@@ -415,12 +417,76 @@ def _should_pair_refs(crefs: set[str], erefs: set[str]) -> bool:
     return False
 
 
+_GENERIC_SHEET_NAMES = {
+    "bom", "ebom", "sheet", "sheet1", "sheet2", "sheet3",
+    "sayfa", "sayfa1", "sayfa2", "sayfa3", "data", "table",
+    "malzemelistesi", "componentlist", "partslist", "partlist",
+}
+
+_LR_SUFFIX_PAIRS: tuple[tuple[str, str], ...] = (
+    ("_LH", "_RH"), ("-LH", "-RH"), ("LH", "RH"),
+    ("_LEFT", "_RIGHT"), ("-LEFT", "-RIGHT"), ("LEFT", "RIGHT"),
+    ("_SOL", "_SAG"), ("_SOL", "_SAĞ"), ("-SOL", "-SAG"), ("-SOL", "-SAĞ"),
+    ("_L", "_R"), ("-L", "-R"), ("L", "R"),
+)
+
+_LR_PREFIX_PAIRS: tuple[tuple[str, str], ...] = (
+    ("LH_", "RH_"), ("LH-", "RH-"),
+    ("LEFT_", "RIGHT_"), ("LEFT-", "RIGHT-"),
+    ("SOL_", "SAG_"), ("SOL_", "SAĞ_"),
+    ("L_", "R_"), ("L-", "R-"),
+)
+
+_SUFFIX_LR_REF_RE = re.compile(
+    r"^([A-Z]+\d+[A-Z]?)([_\-])(LH|RH|LEFT|RIGHT|SOL|SAG|SAĞ|L|R)$",
+    re.IGNORECASE,
+)
+
+_SUFFIX_SIDE_CANON: dict[str, tuple[str, str]] = {
+    "L": ("L", "R"), "R": ("L", "R"),
+    "LH": ("LH", "RH"), "RH": ("LH", "RH"),
+    "LEFT": ("LEFT", "RIGHT"), "RIGHT": ("LEFT", "RIGHT"),
+    "SOL": ("SOL", "SAG"), "SAG": ("SOL", "SAG"), "SAĞ": ("SOL", "SAĞ"),
+}
+
+_AUTOMOTIVE_WORD_SPLIT_RE = re.compile(
+    r"(?i)(FOG|STOP|TAIL|TURN|REV|MAIN|LAMP|UPPER|LOWER|REAR|FRONT|LEFT|RIGHT|DRL|BRAKE|SIDE|POS)"
+)
+
+
+def _lr_pair_base(p_left: str, p_right: str) -> str | None:
+    """Return shared board stem if *p_left* and *p_right* form a structural L/R prefix pair."""
+    pl = p_left.upper()
+    pr = p_right.upper()
+    if pl == pr:
+        return None
+    if (pl, pr) in {("L", "R"), ("LH", "RH"), ("LEFT", "RIGHT"), ("SOL", "SAG"), ("SOL", "SAĞ")}:
+        return ""
+    for l_suf, r_suf in _LR_SUFFIX_PAIRS:
+        if pl.endswith(l_suf) and pr.endswith(r_suf):
+            stem_l = pl[: -len(l_suf)]
+            stem_r = pr[: -len(r_suf)]
+            if stem_l and stem_l == stem_r:
+                return stem_l.rstrip("_-")
+    for l_pre, r_pre in _LR_PREFIX_PAIRS:
+        if pl.startswith(l_pre) and pr.startswith(r_pre):
+            stem_l = pl[len(l_pre) :]
+            stem_r = pr[len(r_pre) :]
+            if stem_l and stem_l == stem_r:
+                return stem_l.lstrip("_-")
+    return None
+
+
 def _extract_erp_prefixes(erp_records: list[PartRecord]) -> tuple[set[str], dict[str, set[str]]]:
-    """Extract board prefixes (e.g. TR1, ST1, FM) and their base references from ERP."""
+    """Extract board prefixes (e.g. TR1, ST1L, L/R) and their base references from ERP."""
     refs_by_prefix: dict[str, set[str]] = defaultdict(set)
     pfx_record_count: dict[str, int] = defaultdict(int)
+    single_lr_refs: dict[str, set[str]] = defaultdict(set)
+    row_pfx_bases: list[dict[str, set[str]]] = []
+
     for rec in erp_records:
         seen_in_rec: set[str] = set()
+        cur_row: dict[str, set[str]] = defaultdict(set)
         for ref in _split_refs(rec.reference):
             if "_" in ref:
                 rparts = ref.rsplit("_", 1)
@@ -431,21 +497,399 @@ def _extract_erp_prefixes(erp_records: list[PartRecord]) -> tuple[set[str], dict
                     parts = ref.split("_", 1)
                     prefix = parts[0].strip().upper()
                     base = parts[1].strip().upper()
-                # A PCB board/sub-panel prefix must be at least 2 characters (single letters like J, C, R, D
-                # are schematic component class identifiers, e.g. J_LCD1, D_LED1, not board prefixes).
-                if 2 <= len(prefix) <= 10 and re.match(r"^[A-Z]+\d+", base):
+                if not re.match(r"^[A-Z]+\d+", base):
+                    continue
+                # A PCB board/sub-panel prefix is normally >= 2 chars (single letters like J, C, R, D
+                # are schematic component class identifiers, e.g. J_LCD1, D_LED1), except bare L/R pairs.
+                if 2 <= len(prefix) <= 10:
                     refs_by_prefix[prefix].add(base)
                     seen_in_rec.add(prefix)
+                    cur_row[prefix].add(base)
+                elif prefix in {"L", "R"}:
+                    single_lr_refs[prefix].add(base)
+                    cur_row[prefix].add(base)
         for pfx in seen_in_rec:
             pfx_record_count[pfx] += 1
+        if cur_row:
+            row_pfx_bases.append(cur_row)
 
-    # Genuine board prefixes must appear across multiple component designators or records (at least 2)
+    # Genuine board prefixes appear across multiple designators or records (at least 2)
     valid_prefixes = {
         pfx
         for pfx, bases in refs_by_prefix.items()
         if len(bases) >= 2 or pfx_record_count[pfx] >= 2
     }
+
+    # Include 1-component symmetric L/R prefix pairs that mirror each other in the same ERP row
+    all_multi = sorted(refs_by_prefix)
+    for pl in all_multi:
+        for pr in all_multi:
+            if pl == pr or (pl in valid_prefixes and pr in valid_prefixes):
+                continue
+            if _lr_pair_base(pl, pr) is None:
+                continue
+            if any(
+                pl in row_map and pr in row_map and (row_map[pl] & row_map[pr])
+                for row_map in row_pfx_bases
+            ):
+                valid_prefixes.add(pl)
+                valid_prefixes.add(pr)
+
+    # Include bare single-letter L/R prefixes only when both L and R exist as a verified mirror pair
+    if "L" in single_lr_refs and "R" in single_lr_refs:
+        l_bases, r_bases = single_lr_refs["L"], single_lr_refs["R"]
+        shared = l_bases & r_bases
+        if shared and len(shared) / max(len(l_bases), len(r_bases)) >= 0.5:
+            refs_by_prefix["L"] = l_bases
+            refs_by_prefix["R"] = r_bases
+            valid_prefixes.add("L")
+            valid_prefixes.add("R")
+
     return valid_prefixes, {pfx: refs_by_prefix[pfx] for pfx in valid_prefixes}
+
+
+def _detect_erp_lr_pairs(
+    erp_records: list[PartRecord],
+    erp_prefixes: set[str],
+    erp_refs_by_prefix: dict[str, set[str]],
+) -> dict[str, tuple[str, str]]:
+    """Discover symmetric Left/Right prefix pairs verified against actual ERP ref/row mirroring."""
+    if len(erp_prefixes) < 2:
+        return {}
+
+    # Pre-collect per-row prefix counts and component types for same-row mirror verification
+    row_pfx_info: list[dict[str, tuple[int, set[str]]]] = []
+    for rec in erp_records:
+        counts: dict[str, int] = defaultdict(int)
+        types: dict[str, set[str]] = defaultdict(set)
+        for ref in _split_refs(rec.reference):
+            pfx, _, ctype = _ref_base_component(ref)
+            if pfx in erp_prefixes:
+                counts[pfx] += 1
+                if ctype:
+                    types[pfx].add(ctype)
+        if counts:
+            row_pfx_info.append({p: (counts[p], types[p]) for p in counts})
+
+    lr_pairs: dict[str, tuple[str, str]] = {}
+    used: set[str] = set()
+    sorted_pfxs = sorted(erp_prefixes)
+    for pl in sorted_pfxs:
+        if pl in used:
+            continue
+        for pr in sorted_pfxs:
+            if pr in used or pr == pl:
+                continue
+            base = _lr_pair_base(pl, pr)
+            if base is None:
+                continue
+            bases_l = erp_refs_by_prefix.get(pl, set())
+            bases_r = erp_refs_by_prefix.get(pr, set())
+            if not bases_l or not bases_r:
+                continue
+
+            # Verification 1: Base designator mirroring (e.g. ST1L_B1 <-> ST1R_B1)
+            ref_sym = len(bases_l & bases_r) / max(len(bases_l), len(bases_r))
+            verified = ref_sym >= 0.5
+
+            # Verification 2: Same-row co-occurrence with balanced counts (handles ERP typos like ST3L_C1 / ST3R_C2)
+            if not verified and row_pfx_info:
+                total_rows = 0
+                balanced_both = 0
+                for info in row_pfx_info:
+                    has_l, has_r = pl in info, pr in info
+                    if not (has_l or has_r):
+                        continue
+                    total_rows += 1
+                    if has_l and has_r:
+                        cnt_l, t_l = info[pl]
+                        cnt_r, t_r = info[pr]
+                        if (not t_l or not t_r or (t_l & t_r)) and abs(cnt_l - cnt_r) <= max(1, int(0.25 * max(cnt_l, cnt_r))):
+                            balanced_both += 1
+                size_ratio = min(len(bases_l), len(bases_r)) / max(len(bases_l), len(bases_r))
+                if total_rows > 0 and (balanced_both / total_rows) >= 0.8 and size_ratio >= 0.75:
+                    verified = True
+
+            if verified and base not in lr_pairs:
+                lr_pairs[base] = (pl, pr)
+                used.add(pl)
+                used.add(pr)
+                break
+    return lr_pairs
+
+
+def _detect_erp_suffix_lr_pattern(
+    erp_records: list[PartRecord],
+) -> tuple[str, str, str, set[str]] | None:
+    """Detect suffix L/R designators in ERP (e.g. R1_L/R1_R, C1-L/C1-R, R1_LH/R1_RH)."""
+    total_refs = 0
+    pattern_sides: dict[tuple[str, str, str], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for rec in erp_records:
+        for ref in _split_refs(rec.reference):
+            total_refs += 1
+            m = _SUFFIX_LR_REF_RE.match(ref)
+            if not m:
+                continue
+            base, delim, side_raw = m.group(1).upper(), m.group(2), m.group(3).upper()
+            pair = _SUFFIX_SIDE_CANON.get(side_raw)
+            if not pair:
+                continue
+            pattern_sides[(delim, pair[0], pair[1])][base].add(side_raw)
+
+    if total_refs == 0 or not pattern_sides:
+        return None
+
+    best_key = None
+    best_paired = 0
+    for key, by_base in pattern_sides.items():
+        _, l_tag, r_tag = key
+        paired = sum(1 for sides in by_base.values() if l_tag in sides and r_tag in sides)
+        if paired > best_paired:
+            best_paired = paired
+            best_key = key
+
+    if best_key and best_paired > 0 and (best_paired * 2) / total_refs >= 0.5:
+        delim, l_tag, r_tag = best_key
+        return delim, l_tag, r_tag, set(pattern_sides[best_key].keys())
+    return None
+
+
+def _extract_erp_code_refs(
+    erp_records: list[PartRecord],
+    erp_prefixes: set[str],
+) -> dict[str, set[tuple[str, str]]]:
+    """Build per-prefix sets of (normalized_part_number, base_ref) pairs from ERP records."""
+    code_refs: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for rec in erp_records:
+        raw_codes = list(rec.all_codes)
+        if rec.part_number:
+            raw_codes.append(rec.part_number)
+            raw_codes.extend(_split_multi_code(rec.part_number))
+        norm_codes = {_normalize_code(c) for c in raw_codes if c and _normalize_code(c)}
+        if not norm_codes:
+            continue
+        for ref in _split_refs(rec.reference):
+            pfx, base, _ = _ref_base_component(ref)
+            if pfx in erp_prefixes and base:
+                for nc in norm_codes:
+                    code_refs[pfx].add((nc, base))
+    return code_refs
+
+
+def _detect_explicit_side(
+    texts: list[str],
+    lr_pairs: dict[str, tuple[str, str]],
+) -> str | None:
+    """Return 'L' or 'R' only when sheet/project/file names explicitly declare a single side."""
+    left_prefixes = {pl.upper() for pl, _ in lr_pairs.values()}
+    right_prefixes = {pr.upper() for _, pr in lr_pairs.values()}
+    has_left = False
+    has_right = False
+    for text in texts:
+        if not text:
+            continue
+        for tok in re.split(r"[\s_\-\./&]+", text.strip()):
+            u = tok.upper()
+            if not u:
+                continue
+            if u in {"LEFT", "LH", "SOL", "L"} or u in left_prefixes:
+                has_left = True
+            elif u in {"RIGHT", "RH", "SAG", "SAĞ", "R"} or u in right_prefixes:
+                has_right = True
+    if has_left and not has_right:
+        return "L"
+    if has_right and not has_left:
+        return "R"
+    return None
+
+
+def _match_text_to_board_keys(
+    text: str,
+    unit_keys: set[str],
+    erp_prefixes: set[str],
+) -> list[str]:
+    """Match a sheet name, project title, or filename stem to candidate ERP board keys."""
+    if not text or not text.strip():
+        return []
+    all_keys = {k for k in (unit_keys | erp_prefixes) if k}
+    if not all_keys:
+        return []
+
+    norm_text = re.sub(r"[^A-Za-z0-9]", "", text.upper())
+    # 1. Exact full match (prefer explicit single-side prefix over base stem if exact)
+    for k in sorted(erp_prefixes, key=len, reverse=True):
+        if norm_text == re.sub(r"[^A-Za-z0-9]", "", k.upper()):
+            return [k]
+    for k in sorted(unit_keys, key=len, reverse=True):
+        if k and norm_text == re.sub(r"[^A-Za-z0-9]", "", k.upper()):
+            return [k]
+
+    cleaned = re.sub(
+        r"(?i)\b(?:PCB|ASSY|BOARD|DEVRE|KART|PANEL|SHEET|SAYFA|BOM|EBOM|E-BOM|REV\d*)\b",
+        " ",
+        text,
+    ).strip()
+
+    matches: list[str] = []
+    # 2. Per-token exact and camelCase/keyword acronym matching (right-to-left)
+    raw_tokens = [t.strip() for t in re.split(r"[\s_\-\.&/]+", cleaned) if t.strip()]
+    for tok in reversed(raw_tokens):
+        tok_u = tok.upper()
+        if tok_u in all_keys and tok_u not in matches:
+            matches.append(tok_u)
+            continue
+        camel_acro = "".join(c for c in tok if c.isupper() or c.isdigit()).upper()
+        if len(camel_acro) >= 2 and camel_acro in all_keys and camel_acro not in matches:
+            matches.append(camel_acro)
+            continue
+        spaced_tok = _AUTOMOTIVE_WORD_SPLIT_RE.sub(r" \1 ", tok)
+        spaced_tok = re.sub(r"([A-Za-z])(\d)", r"\1 \2", spaced_tok)
+        sub_toks = [t.upper() for t in spaced_tok.split() if t]
+        if sub_toks:
+            tok_acro = "".join(t if t.isdigit() else t[0] for t in sub_toks)
+            if len(tok_acro) >= 2 and tok_acro in all_keys and tok_acro not in matches:
+                matches.append(tok_acro)
+                continue
+        for k in sorted(all_keys, key=len, reverse=True):
+            if len(k) >= 2 and tok_u.startswith(k):
+                rest = tok_u[len(k) :]
+                if not rest or (not rest[0].isalpha() and not (k[-1].isdigit() and rest[0].isdigit())):
+                    if k not in matches:
+                        matches.append(k)
+                        break
+
+    if matches:
+        return matches
+
+    # 3. Full & trailing multi-word phrase acronyms (longest phrase first so 'STOP TAIL 1' -> ST1 beats 'TAIL 1' -> T1)
+    spaced = _AUTOMOTIVE_WORD_SPLIT_RE.sub(r" \1 ", cleaned)
+    spaced = re.sub(r"([A-Za-z])(\d)", r"\1 \2", spaced)
+    phrase_tokens = [t.strip().upper() for t in re.split(r"[\s_\-\.&/]+", spaced) if t.strip()]
+    if phrase_tokens:
+        for start in range(len(phrase_tokens)):
+            sub_acro = "".join(t if t.isdigit() else t[0] for t in phrase_tokens[start:])
+            if len(sub_acro) >= 2 and sub_acro in all_keys:
+                return [sub_acro]
+        raw_upper = "".join(c for c in cleaned if c.isupper() or c.isdigit()).upper()
+        if len(raw_upper) >= 2 and raw_upper in all_keys:
+            return [raw_upper]
+
+    # 4. Starts-with match on normalized text with alphanumeric boundary check
+    for k in sorted(all_keys, key=len, reverse=True):
+        norm_k = re.sub(r"[^A-Za-z0-9]", "", k.upper())
+        if len(norm_k) >= 2 and norm_text.startswith(norm_k):
+            rest = norm_text[len(norm_k) :]
+            if not rest or (not rest[0].isalpha() and not (norm_k[-1].isdigit() and rest[0].isdigit())):
+                return [k]
+
+    return []
+
+
+def _format_resolved_unit(
+    key_match: str,
+    lr_pairs: dict[str, tuple[str, str]],
+    explicit_side: str | None,
+) -> str:
+    """Resolve a matched board key into either 'p_L+p_R' or a single side prefix."""
+    if key_match in lr_pairs:
+        pl, pr = lr_pairs[key_match]
+        if explicit_side == "L":
+            return pl
+        if explicit_side == "R":
+            return pr
+        return f"{pl}+{pr}"
+    return key_match
+
+
+def _resolve_by_name_hints(
+    hints: tuple[str, ...],
+    unit_keys: set[str],
+    erp_prefixes: set[str],
+    lr_pairs: dict[str, tuple[str, str]],
+    explicit_side: str | None,
+    record_refs: set[str],
+    record_code_refs: set[tuple[str, str]],
+    unit_signature_fn,
+) -> str | None:
+    """Resolve board unit from ordered text hints (sheet, project metadata, filename)."""
+    for hint in hints:
+        candidates = _match_text_to_board_keys(hint, unit_keys, erp_prefixes)
+        if not candidates:
+            continue
+        # If a hint explicitly mentions BOTH sides of an L/R pair (e.g. LH_RH, ST1L_ST1R), collapse to the pair.
+        cand_set = set(candidates)
+        collapsed: list[str] = []
+        consumed_sides: set[str] = set()
+        for bkey, (pl, pr) in lr_pairs.items():
+            if pl in cand_set and pr in cand_set:
+                collapsed.append(bkey)
+                consumed_sides.add(pl)
+                consumed_sides.add(pr)
+        for c in candidates:
+            if c not in consumed_sides and c not in collapsed:
+                collapsed.append(c)
+        if len(collapsed) == 1:
+            return _format_resolved_unit(collapsed[0], lr_pairs, explicit_side)
+        best_cand = collapsed[0]
+        best_sc = -1.0
+        for cand in collapsed:
+            u_refs, u_codes = unit_signature_fn(cand)
+            sc = _score_sheet_to_unit(record_refs, record_code_refs, u_refs, u_codes)
+            if sc is not None and sc > best_sc:
+                best_sc = sc
+                best_cand = cand
+        return _format_resolved_unit(best_cand, lr_pairs, explicit_side)
+    return None
+
+
+def _score_sheet_to_unit(
+    cust_refs: set[str],
+    cust_code_refs: set[tuple[str, str]],
+    unit_refs: set[str],
+    unit_code_refs: set[tuple[str, str]],
+    *,
+    allow_single_ref_exact: bool = False,
+) -> float | None:
+    """Compute content similarity score between a customer sheet and an ERP board unit."""
+    if not cust_refs or not unit_refs:
+        return None
+    ref_overlap = len(cust_refs & unit_refs)
+    if ref_overlap == 0:
+        return None
+
+    ref_jaccard = ref_overlap / len(cust_refs | unit_refs)
+    ref_recall_c = ref_overlap / len(cust_refs)
+    ref_recall_u = ref_overlap / len(unit_refs)
+
+    code_overlap = len(cust_code_refs & unit_code_refs) if (cust_code_refs and unit_code_refs) else 0
+    code_jaccard = (
+        code_overlap / len(cust_code_refs | unit_code_refs)
+        if (cust_code_refs and unit_code_refs and code_overlap > 0)
+        else 0.0
+    )
+    code_recall_c = code_overlap / len(cust_code_refs) if cust_code_refs else 0.0
+    code_recall_u = code_overlap / len(unit_code_refs) if unit_code_refs else 0.0
+
+    eligible = False
+    if ref_overlap >= 2:
+        if code_overlap >= 2 and (code_jaccard >= 0.35 or (code_recall_c >= 0.5 and code_recall_u >= 0.5)):
+            eligible = True
+        elif ref_jaccard >= 0.5:
+            eligible = True
+        elif ref_overlap >= 3 and (ref_recall_c >= 0.25 or ref_recall_u >= 0.4):
+            eligible = True
+    elif allow_single_ref_exact and ref_overlap == 1 and cust_refs == unit_refs:
+        eligible = True
+
+    if not eligible:
+        return None
+
+    return (
+        code_jaccard * 3.0
+        + ref_jaccard * 2.0
+        + (code_recall_c + code_recall_u) * 0.5
+        + (ref_recall_c + ref_recall_u) * 0.25
+    )
 
 
 def _resolve_record_prefix(
@@ -454,86 +898,72 @@ def _resolve_record_prefix(
     record_refs: set[str],
     erp_prefixes: set[str],
     erp_refs_by_prefix: dict[str, set[str]],
+    *,
+    source_project: str = "",
+    record_code_refs: set[tuple[str, str]] | None = None,
+    erp_code_refs_by_prefix: dict[str, set[tuple[str, str]]] | None = None,
+    lr_pairs: dict[str, tuple[str, str]] | None = None,
 ) -> str | None:
-    """Determine the ERP board prefix corresponding to a customer sheet or file."""
+    """Determine the ERP board prefix (or L+R pair 'PL+PR') corresponding to a customer sheet/file."""
     if not erp_prefixes:
         return None
 
-    norm_sheet = re.sub(r"[^A-Za-z0-9]", "", source_sheet.upper())
-    norm_file = re.sub(r"[^A-Za-z0-9]", "", Path(source_file).stem.upper())
+    active_lr = lr_pairs if lr_pairs is not None else _detect_erp_lr_pairs([], erp_prefixes, erp_refs_by_prefix)
+    paired_members = {p for pair in active_lr.values() for p in pair}
+    unit_keys = set(active_lr.keys()) | (erp_prefixes - paired_members)
 
-    # 1. Exact match on normalized sheet name
-    for pfx in erp_prefixes:
-        norm_pfx = re.sub(r"[^A-Za-z0-9]", "", pfx.upper())
-        if norm_sheet == norm_pfx:
-            return pfx
+    norm_sheet = re.sub(r"[^a-z0-9]", "", (source_sheet or "").casefold())
+    sheet_hint = "" if norm_sheet in _GENERIC_SHEET_NAMES else (source_sheet or "")
+    file_stem = Path(source_file).stem if source_file else ""
+    explicit_side = _detect_explicit_side([sheet_hint, source_project, file_stem], active_lr)
 
-    # 2. Sheet name starts with prefix
-    for pfx in sorted(erp_prefixes, key=len, reverse=True):
-        norm_pfx = re.sub(r"[^A-Za-z0-9]", "", pfx.upper())
-        if norm_sheet.startswith(norm_pfx) and len(norm_pfx) >= 2:
-            return pfx
+    def _unit_refs(ukey: str) -> tuple[set[str], set[tuple[str, str]]]:
+        if ukey in active_lr:
+            pl, pr = active_lr[ukey]
+            u_refs = erp_refs_by_prefix.get(pl, set()) | erp_refs_by_prefix.get(pr, set())
+            u_codes = (
+                (erp_code_refs_by_prefix.get(pl, set()) | erp_code_refs_by_prefix.get(pr, set()))
+                if erp_code_refs_by_prefix
+                else set()
+            )
+            return u_refs, u_codes
+        u_refs = erp_refs_by_prefix.get(ukey, set())
+        u_codes = erp_code_refs_by_prefix.get(ukey, set()) if erp_code_refs_by_prefix else set()
+        return u_refs, u_codes
 
-    # 2b. Token & Acronym matching from sheet name (e.g. FOG1 PCB -> F1, FOGMAIN PCB -> FM, STOP TAIL 1 PCB -> ST1, TURN REV 2 PCB -> TR2)
-    cleaned_sheet = re.sub(r"(?i)\b(?:PCB|ASSY|BOARD|DEVRE|KART|PANEL|SHEET|SAYFA)\b", "", source_sheet).strip()
-    spaced_sheet = re.sub(r"(?i)(FOG|STOP|TAIL|TURN|REV|MAIN|LAMP|UPPER|LOWER|REAR|FRONT|LEFT|RIGHT)", r" \1 ", cleaned_sheet)
-    sheet_tokens = [t.strip().upper() for t in re.split(r"[\s_\-]+", spaced_sheet) if t.strip()]
-    if sheet_tokens:
-        sheet_acro = "".join(t if t.isdigit() else t[0] for t in sheet_tokens)
-        if sheet_acro in erp_prefixes:
-            return sheet_acro
-        if f"{sheet_acro}L" in erp_prefixes and f"{sheet_acro}R" in erp_prefixes:
-            return f"{sheet_acro}L+{sheet_acro}R"
-        raw_upper_sheet = "".join(c for c in cleaned_sheet if c.isupper() or c.isdigit()).upper()
-        if raw_upper_sheet in erp_prefixes:
-            return raw_upper_sheet
-        if f"{raw_upper_sheet}L" in erp_prefixes and f"{raw_upper_sheet}R" in erp_prefixes:
-            return f"{raw_upper_sheet}L+{raw_upper_sheet}R"
-        for pfx in erp_prefixes:
-            if sheet_acro.startswith(pfx) or pfx == sheet_acro:
-                return pfx
+    # 1. Name / metadata tiers: non-generic sheet name -> in-sheet project name -> filename stem
+    matched_by_name = _resolve_by_name_hints(
+        (sheet_hint, source_project, file_stem),
+        unit_keys,
+        erp_prefixes,
+        active_lr,
+        explicit_side,
+        record_refs,
+        record_code_refs or set(),
+        _unit_refs,
+    )
+    if matched_by_name:
+        return matched_by_name
 
-    # 3. Exact match on filename stem
-    for pfx in erp_prefixes:
-        norm_pfx = re.sub(r"[^A-Za-z0-9]", "", pfx.upper())
-        if norm_file == norm_pfx:
-            return pfx
-
-    # 4. Token & Acronym matching from filename stem (e.g. StopTail1 -> ST1, FogMain -> FM, TurnRev1 -> TR1)
-    tokens = re.split(r"[_ \-]+", Path(source_file).stem)
-    for tok in reversed(tokens):
-        tok_clean = tok.strip()
-        if not tok_clean:
-            continue
-        tok_upper = tok_clean.upper()
-        if tok_upper in erp_prefixes:
-            return tok_upper
-        acronym = "".join(c for c in tok_clean if c.isupper() or c.isdigit()).upper()
-        if acronym in erp_prefixes:
-            return acronym
-        for pfx in erp_prefixes:
-            if tok_upper.startswith(pfx.upper()) and (len(tok_upper) == len(pfx) or not tok_upper[len(pfx)].isalpha()):
-                return pfx
-
-    # 5. Filename stem starts with prefix
-    for pfx in sorted(erp_prefixes, key=len, reverse=True):
-        norm_pfx = re.sub(r"[^A-Za-z0-9]", "", pfx.upper())
-        if norm_file.startswith(norm_pfx) and len(norm_pfx) >= 2:
-            return pfx
-
-    # 6. Fallback: match by RefDes overlap
+    # 2. Content-based matching fallback (MPN+RefDes Jaccard & RefDes Jaccard across L/R units)
     if record_refs:
-        best_pfx = None
-        best_overlap = 0
-        for pfx, bases in erp_refs_by_prefix.items():
-            overlap = len(record_refs & bases)
-            if overlap > best_overlap:
-                best_overlap = overlap
-                best_pfx = pfx
-        if best_pfx and best_overlap >= 3 and (
-            best_overlap / len(record_refs) >= 0.25 or best_overlap / len(erp_refs_by_prefix[best_pfx]) >= 0.4
-        ):
-            return best_pfx
+        allow_single = len(unit_keys) == 1
+        best_unit = None
+        best_score = -1.0
+        for ukey in sorted(unit_keys):
+            u_refs, u_codes = _unit_refs(ukey)
+            sc = _score_sheet_to_unit(
+                record_refs,
+                record_code_refs or set(),
+                u_refs,
+                u_codes,
+                allow_single_ref_exact=allow_single,
+            )
+            if sc is not None and sc > best_score:
+                best_score = sc
+                best_unit = ukey
+        if best_unit is not None:
+            return _format_resolved_unit(best_unit, active_lr, explicit_side)
 
     return None
 
@@ -542,44 +972,225 @@ def _qualify_customer_references(
     customer_records: list[PartRecord],
     erp_prefixes: set[str],
     erp_refs_by_prefix: dict[str, set[str]],
+    erp_records: list[PartRecord] | None = None,
 ) -> list[PartRecord]:
-    """Qualify customer RefDes with ERP board prefixes (e.g. C10 -> TR1_C10)."""
+    """Qualify customer RefDes with ERP board prefixes or symmetric L/R pairs."""
+    # Case A: No board prefixes in ERP — check for suffix L/R designators (e.g. R1_L, R1_R)
     if not erp_prefixes:
-        return customer_records
+        if not erp_records:
+            return customer_records
+        suffix_lr = _detect_erp_suffix_lr_pattern(erp_records)
+        if not suffix_lr:
+            return customer_records
+        delim, l_tag, r_tag, erp_bases = suffix_lr
+        sheet_meta: dict[tuple[str, str], tuple[set[str], str]] = {}
+        for rec in customer_records:
+            key = (rec.source_file, rec.source_sheet)
+            refs_acc, proj = sheet_meta.get(key, (set(), rec.source_project))
+            for ref in _split_refs(rec.reference):
+                if not _SUFFIX_LR_REF_RE.match(ref):
+                    refs_acc.add(ref)
+            sheet_meta[key] = (refs_acc, proj or rec.source_project)
+
+        expand_keys: set[tuple[str, str]] = set()
+        for key, (refs_acc, proj) in sheet_meta.items():
+            if not refs_acc:
+                continue
+            norm_s = re.sub(r"[^a-z0-9]", "", key[1].casefold())
+            s_hint = "" if norm_s in _GENERIC_SHEET_NAMES else key[1]
+            if _detect_explicit_side([s_hint, proj, Path(key[0]).stem if key[0] else ""], {}):
+                continue
+            overlap = len(refs_acc & erp_bases)
+            if overlap >= 2 or (overlap == 1 and refs_acc == erp_bases):
+                expand_keys.add(key)
+
+        if not expand_keys:
+            return customer_records
+
+        updated_suffix: list[PartRecord] = []
+        for rec in customer_records:
+            key = (rec.source_file, rec.source_sheet)
+            if key not in expand_keys or not rec.reference.strip():
+                updated_suffix.append(rec)
+                continue
+            rec_refs = _split_refs(rec.reference)
+            bare_tokens = sorted(r for r in rec_refs if not _SUFFIX_LR_REF_RE.match(r))
+            already_tagged = sorted(r for r in rec_refs if _SUFFIX_LR_REF_RE.match(r))
+            if bare_tokens:
+                expanded = (
+                    [f"{t}{delim}{l_tag}" for t in bare_tokens]
+                    + [f"{t}{delim}{r_tag}" for t in bare_tokens]
+                    + already_tagged
+                )
+                new_qty = rec.qty
+                if rec.qty:
+                    parsed_q = parse_numeric_qty(rec.qty)
+                    if parsed_q is not None:
+                        new_qty = format_qty_value(parsed_q * 2)
+                else:
+                    new_qty = str(len(expanded))
+                updated_suffix.append(replace(rec, reference=", ".join(expanded), qty=new_qty))
+            else:
+                updated_suffix.append(rec)
+        return updated_suffix
+
+    # Case B: ERP has board prefixes — detect symmetric L/R pairs and content signatures
+    lr_pairs = _detect_erp_lr_pairs(erp_records or [], erp_prefixes, erp_refs_by_prefix)
+    erp_code_refs = _extract_erp_code_refs(erp_records or [], erp_prefixes) if erp_records else {}
+    paired_members = {p for pair in lr_pairs.values() for p in pair}
+    unit_keys = set(lr_pairs.keys()) | (erp_prefixes - paired_members)
 
     sheet_refs: dict[tuple[str, str], set[str]] = defaultdict(set)
+    sheet_unprefixed_refs: dict[tuple[str, str], set[str]] = defaultdict(set)
+    sheet_code_refs: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    sheet_project: dict[tuple[str, str], str] = {}
+    sheet_existing_prefixes: dict[tuple[str, str], set[str]] = defaultdict(set)
+
     for rec in customer_records:
         key = (rec.source_file, rec.source_sheet)
+        if rec.source_project and not sheet_project.get(key):
+            sheet_project[key] = rec.source_project
+        raw_codes = list(rec.all_codes)
+        if rec.part_number:
+            raw_codes.append(rec.part_number)
+        norm_codes = {_normalize_code(c) for c in raw_codes if c and _normalize_code(c)}
         for ref in _split_refs(rec.reference):
-            _, base, _ = _ref_base_component(ref)
+            pfx, base, _ = _ref_base_component(ref)
+            if pfx in erp_prefixes:
+                sheet_existing_prefixes[key].add(pfx)
+            elif "_" not in ref:
+                sheet_unprefixed_refs[key].add(base)
             if base:
                 sheet_refs[key].add(base)
+                for nc in norm_codes:
+                    sheet_code_refs[key].add((nc, base))
+
+    def _unit_signature(ukey: str) -> tuple[set[str], set[tuple[str, str]]]:
+        if ukey in lr_pairs:
+            pl, pr = lr_pairs[ukey]
+            return (
+                erp_refs_by_prefix.get(pl, set()) | erp_refs_by_prefix.get(pr, set()),
+                erp_code_refs.get(pl, set()) | erp_code_refs.get(pr, set()),
+            )
+        return erp_refs_by_prefix.get(ukey, set()), erp_code_refs.get(ukey, set())
 
     resolved_prefixes: dict[tuple[str, str], str] = {}
+    unresolved_keys: list[tuple[str, str]] = []
+
+    # Step 1: Resolve sheets via existing ERP prefixes, sheet name, project metadata, or filename stem
     for key, refs in sheet_refs.items():
         src_file, src_sheet = key
-        pfx = _resolve_record_prefix(src_sheet, src_file, refs, erp_prefixes, erp_refs_by_prefix)
-        if pfx:
-            resolved_prefixes[key] = pfx
+        proj = sheet_project.get(key, "")
+        norm_s = re.sub(r"[^a-z0-9]", "", (src_sheet or "").casefold())
+        s_hint = "" if norm_s in _GENERIC_SHEET_NAMES else (src_sheet or "")
+        file_stem = Path(src_file).stem if src_file else ""
+        explicit_side = _detect_explicit_side([s_hint, proj, file_stem], lr_pairs)
+
+        # If all refs in this sheet already carry ERP prefixes (e.g. ST1L_B1), preserve them
+        existing_pfxs = sheet_existing_prefixes.get(key, set())
+        if existing_pfxs and not sheet_unprefixed_refs.get(key):
+            if len(existing_pfxs) == 1:
+                resolved_prefixes[key] = next(iter(existing_pfxs))
+                continue
+            for pl, pr in lr_pairs.values():
+                if existing_pfxs == {pl, pr}:
+                    resolved_prefixes[key] = f"{pl}+{pr}"
+                    break
+            if key in resolved_prefixes:
+                continue
+
+        matched_unit = _resolve_by_name_hints(
+            (s_hint, proj, file_stem),
+            unit_keys,
+            erp_prefixes,
+            lr_pairs,
+            explicit_side,
+            refs,
+            sheet_code_refs.get(key, set()),
+            _unit_signature,
+        )
+
+        if matched_unit:
+            resolved_prefixes[key] = matched_unit
+        else:
+            unresolved_keys.append(key)
+
+    # Step 2: Global best-first content-based assignment for unresolved sheets (opaque filenames / generic sheets)
+    if unresolved_keys:
+        claimed_units: set[str] = set()
+        for val in resolved_prefixes.values():
+            if "+" in val:
+                pl, pr = val.split("+", 1)
+                for bkey, pair in lr_pairs.items():
+                    if pair == (pl, pr):
+                        claimed_units.add(bkey)
+            elif val in unit_keys:
+                claimed_units.add(val)
+
+        allow_single_exact = len(unit_keys) == 1 and len(sheet_refs) == 1
+        scored_candidates: list[tuple[float, tuple[str, str], str]] = []
+        for key in unresolved_keys:
+            c_refs = sheet_refs[key]
+            c_codes = sheet_code_refs.get(key, set())
+            for ukey in sorted(unit_keys):
+                u_refs, u_codes = _unit_signature(ukey)
+                sc = _score_sheet_to_unit(
+                    c_refs, c_codes, u_refs, u_codes, allow_single_ref_exact=allow_single_exact
+                )
+                if sc is not None:
+                    scored_candidates.append((sc, key, ukey))
+
+        scored_candidates.sort(key=lambda item: item[0], reverse=True)
+        assigned_sheets: set[tuple[str, str]] = set()
+        # First pass: unique 1-to-1 assignment to unclaimed units
+        for sc, key, ukey in scored_candidates:
+            if key in assigned_sheets or ukey in claimed_units:
+                continue
+            src_file, src_sheet = key
+            norm_s = re.sub(r"[^a-z0-9]", "", (src_sheet or "").casefold())
+            s_hint = "" if norm_s in _GENERIC_SHEET_NAMES else (src_sheet or "")
+            explicit_side = _detect_explicit_side(
+                [s_hint, sheet_project.get(key, ""), Path(src_file).stem if src_file else ""],
+                lr_pairs,
+            )
+            resolved_prefixes[key] = _format_resolved_unit(ukey, lr_pairs, explicit_side)
+            assigned_sheets.add(key)
+            claimed_units.add(ukey)
+
+        # Second pass: remaining sheets (e.g. duplicate side files or split BOMs for an already-claimed unit)
+        for sc, key, ukey in scored_candidates:
+            if key in assigned_sheets:
+                continue
+            src_file, src_sheet = key
+            norm_s = re.sub(r"[^a-z0-9]", "", (src_sheet or "").casefold())
+            s_hint = "" if norm_s in _GENERIC_SHEET_NAMES else (src_sheet or "")
+            explicit_side = _detect_explicit_side(
+                [s_hint, sheet_project.get(key, ""), Path(src_file).stem if src_file else ""],
+                lr_pairs,
+            )
+            resolved_prefixes[key] = _format_resolved_unit(ukey, lr_pairs, explicit_side)
+            assigned_sheets.add(key)
+
+    # Step 3: Anti-quadrupling safeguard — if 2 opaque sheets with overlapping unprefixed refs map to
+    # the same L/R pair (e.g. separate Left and Right files without L/R filenames), split them to (p_L, p_R).
+    pair_to_keys: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for key, val in resolved_prefixes.items():
+        if "+" in val and sheet_unprefixed_refs.get(key):
+            pair_to_keys[val].append(key)
+    for pair_str, keys in pair_to_keys.items():
+        if len(keys) == 2:
+            r1 = sheet_unprefixed_refs[keys[0]]
+            r2 = sheet_unprefixed_refs[keys[1]]
+            if r1 and r2 and (len(r1 & r2) / min(len(r1), len(r2))) >= 0.5:
+                pl, pr = pair_str.split("+", 1)
+                resolved_prefixes[keys[0]] = pl
+                resolved_prefixes[keys[1]] = pr
 
     satellite_pairs: dict[tuple[str, str], tuple[str, str]] = {}
-    for key, pfx in list(resolved_prefixes.items()):
+    for key, pfx in resolved_prefixes.items():
         if "+" in pfx:
-            parts = pfx.split("+")
+            parts = pfx.split("+", 1)
             satellite_pairs[key] = (parts[0], parts[1])
-
-    for key in sheet_refs:
-        if key not in resolved_prefixes:
-            src_file, src_sheet = key
-            cleaned = re.sub(r"(?i)\b(?:PCB|ASSY|BOARD|DEVRE|KART|PANEL|SHEET|SAYFA)\b", "", src_sheet).strip()
-            spaced = re.sub(r"(?i)(FOG|STOP|TAIL|TURN|REV|MAIN|LAMP|UPPER|LOWER|REAR|FRONT|LEFT|RIGHT)", r" \1 ", cleaned)
-            tokens = [t.strip().upper() for t in re.split(r"[\s_\-]+", spaced) if t.strip()]
-            if tokens:
-                acro = "".join(t if t.isdigit() else t[0] for t in tokens)
-                l_pfx, r_pfx = f"{acro}L", f"{acro}R"
-                if l_pfx in erp_prefixes and r_pfx in erp_prefixes:
-                    satellite_pairs[key] = (l_pfx, r_pfx)
-                    resolved_prefixes[key] = f"{l_pfx}+{r_pfx}"
 
     unmapped_keys = {key for key in sheet_refs if key not in resolved_prefixes and key not in satellite_pairs}
 
@@ -596,8 +1207,12 @@ def _qualify_customer_references(
 
         if key in satellite_pairs:
             l_pfx, r_pfx = satellite_pairs[key]
-            clean_tokens = [r for r in rec_refs if "_" not in r]
-            prefixed_tokens = [r for r in rec_refs if "_" in r]
+            clean_tokens = sorted(r for r in rec_refs if "_" not in r)
+            prefixed_tokens = sorted(r for r in rec_refs if "_" in r)
+            if clean_tokens and prefixed_tokens:
+                exp_from_clean = {f"{l_pfx}_{t}".upper() for t in clean_tokens} | {f"{r_pfx}_{t}".upper() for t in clean_tokens}
+                if exp_from_clean == {p.upper() for p in prefixed_tokens}:
+                    clean_tokens = []
             if clean_tokens:
                 expanded = [f"{l_pfx}_{t}" for t in clean_tokens] + [f"{r_pfx}_{t}" for t in clean_tokens] + prefixed_tokens
                 new_ref = ", ".join(expanded)
@@ -606,55 +1221,15 @@ def _qualify_customer_references(
                     parsed_q = parse_numeric_qty(rec.qty)
                     if parsed_q is not None:
                         new_qty = format_qty_value(parsed_q * 2)
-                    else:
-                        new_qty = rec.qty
                 else:
                     new_qty = str(len(expanded))
-                updated.append(PartRecord(
-                    part_number=rec.part_number,
-                    description=rec.description,
-                    mounting=rec.mounting,
-                    reference=new_ref,
-                    material_type=rec.material_type,
-                    qty=new_qty,
-                    manufacturer=rec.manufacturer,
-                    package=rec.package,
-                    duplicate=rec.duplicate,
-                    source_file=rec.source_file,
-                    source_sheet=rec.source_sheet,
-                    source_breakdown=rec.source_breakdown,
-                    unmapped_prefix=False,
-                    all_codes=rec.all_codes,
-                    code_labels=rec.code_labels,
-                    status=rec.status,
-                    source_row=rec.source_row,
-                    row_errors=rec.row_errors,
-                ))
+                updated.append(replace(rec, reference=new_ref, qty=new_qty, unmapped_prefix=False))
                 continue
 
         pfx = resolved_prefixes.get(key)
         is_unmapped = bool(unmapped_keys and key in unmapped_keys and not already_qualified)
         if not rec.reference.strip():
-            updated.append(PartRecord(
-                part_number=rec.part_number,
-                description=rec.description,
-                mounting=rec.mounting,
-                reference="",
-                material_type=rec.material_type,
-                qty=rec.qty,
-                manufacturer=rec.manufacturer,
-                package=rec.package,
-                duplicate=rec.duplicate,
-                source_file=rec.source_file,
-                source_sheet=rec.source_sheet,
-                source_breakdown=rec.source_breakdown,
-                unmapped_prefix=is_unmapped,
-                all_codes=rec.all_codes,
-                code_labels=rec.code_labels,
-                status=rec.status,
-                source_row=rec.source_row,
-                row_errors=rec.row_errors,
-            ))
+            updated.append(replace(rec, reference="", unmapped_prefix=is_unmapped))
             continue
 
         clean_ref = re.sub(r"\b([A-Za-z0-9]+_)\s+([A-Za-z0-9]+)\b", r"\1\2", rec.reference)
@@ -665,6 +1240,7 @@ def _qualify_customer_references(
                 stripped = _normalize_ref_token(token)
                 if (
                     pfx
+                    and "+" not in pfx
                     and re.match(r"^[A-Z]+\d+", stripped)
                     and not stripped.startswith(f"{pfx}_")
                     and not any(stripped.startswith(f"{ep}_") for ep in erp_prefixes)
@@ -677,26 +1253,7 @@ def _qualify_customer_references(
         else:
             new_ref = _normalize_ref_string(rec.reference)
 
-        updated.append(PartRecord(
-            part_number=rec.part_number,
-            description=rec.description,
-            mounting=rec.mounting,
-            reference=new_ref,
-            material_type=rec.material_type,
-            qty=rec.qty,
-            manufacturer=rec.manufacturer,
-            package=rec.package,
-            duplicate=rec.duplicate,
-            source_file=rec.source_file,
-            source_sheet=rec.source_sheet,
-            source_breakdown=rec.source_breakdown,
-            unmapped_prefix=is_unmapped if not pfx else False,
-            all_codes=rec.all_codes,
-            code_labels=rec.code_labels,
-            status=rec.status,
-            source_row=rec.source_row,
-            row_errors=rec.row_errors,
-        ))
+        updated.append(replace(rec, reference=new_ref, unmapped_prefix=is_unmapped if not pfx else False))
     return updated
 
 
@@ -1121,8 +1678,9 @@ def compare_workbooks(
     erp_raw = load_records(erp_path, kind="erp")
 
     erp_prefixes, erp_refs_by_prefix = _extract_erp_prefixes(erp_raw)
-    if erp_prefixes:
-        customer = _qualify_customer_references(customer, erp_prefixes, erp_refs_by_prefix)
+    customer = _qualify_customer_references(
+        customer, erp_prefixes, erp_refs_by_prefix, erp_records=erp_raw
+    )
 
     # ── ERP çoklu Part Number genişletme ──
     # ERP hücresinde boşlukla ayrılmış birden fazla alternatif üretici kodu
@@ -1716,6 +2274,7 @@ def read_bom_workbook(path: Path | list[Path] | str | list[str], kind: str = "cu
                             package=row.package,
                             source_file=file_path.name,
                             source_sheet=sheet,
+                            source_project=row.source_project,
                             all_codes=all_codes,
                             code_labels=code_labels,
                             status=row_stat,
@@ -1751,6 +2310,7 @@ def read_bom_workbook(path: Path | list[Path] | str | list[str], kind: str = "cu
                                 package=row.package,
                                 source_file=file_path.name,
                                 source_sheet=sheet,
+                                source_project=row.source_project,
                                 status=row_stat,
                                 material_type=row.material_type,
                                 source_row=row.source_row,
@@ -1770,32 +2330,12 @@ def read_bom_workbook(path: Path | list[Path] | str | list[str], kind: str = "cu
                     if c.startswith("4E") and c not in internal_to_mpn:
                         internal_to_mpn[c] = r.part_number
         if internal_to_mpn:
-            updated_records: list[PartRecord] = []
-            for r in all_records:
-                if r.part_number in internal_to_mpn:
-                    updated_records.append(PartRecord(
-                        part_number=internal_to_mpn[r.part_number],
-                        description=r.description,
-                        mounting=r.mounting,
-                        reference=r.reference,
-                        material_type=r.material_type,
-                        qty=r.qty,
-                        package=r.package,
-                        manufacturer=r.manufacturer,
-                        duplicate=r.duplicate,
-                        source_file=r.source_file,
-                        source_sheet=r.source_sheet,
-                        source_breakdown=r.source_breakdown,
-                        unmapped_prefix=r.unmapped_prefix,
-                        all_codes=r.all_codes,
-                        code_labels=r.code_labels,
-                        status=r.status,
-                        source_row=r.source_row,
-                        row_errors=r.row_errors,
-                    ))
-                else:
-                    updated_records.append(r)
-            all_records = updated_records
+            all_records = [
+                replace(r, part_number=internal_to_mpn[r.part_number])
+                if r.part_number in internal_to_mpn
+                else r
+                for r in all_records
+            ]
 
         return all_records
 
@@ -1883,7 +2423,7 @@ KNOWN_MANUFACTURERS: tuple[tuple[str, str, str], ...] = (
     ("samsung", "Samsung", "SS"),
     ("yageo", "Yageo", "YG"),
     ("murata", "Murata", "MT"),
-    ("tdk", "TDK", "TD"),
+    ("tdk", "TDK", "TK"),
     ("kemet", "Kemet", "KM"),
     ("royal ohm", "Royal Ohm", "RO"),
     ("royal", "Royal Ohm", "RO"),
@@ -1891,8 +2431,9 @@ KNOWN_MANUFACTURERS: tuple[tuple[str, str, str], ...] = (
     ("panasonic", "Panasonic", "PS"),
     ("avx", "AVX", "AV"),
     ("bourns", "Bourns", "BO"),
-    ("diodes inc", "Diodes Inc", "DI"),
-    ("diodes incorporated", "Diodes Inc", "DI"),
+    ("diodes inc.", "Diodes", "DI"),
+    ("diodes inc", "Diodes", "DI"),
+    ("diodes incorporated", "Diodes", "DI"),
     ("mdd", "MDD", "DD"),
     ("stmicroelectronics", "ST", "ST"),
     ("stmicro", "ST", "ST"),
@@ -1904,8 +2445,12 @@ KNOWN_MANUFACTURERS: tuple[tuple[str, str, str], ...] = (
     ("nexperia", "Nexperia", "NP"),
     ("littelfuse", "Littelfuse", "LT"),
     ("rohm", "Rohm", "ROH"),
-    ("taiwo yuden", "Taiyo Yuden", "TY"),
-    ("taiyo", "Taiyo Yuden", "TY"),
+    ("taiyo yuden", "Taiyo Yuden", "ZY5"),
+    ("taiyo", "Taiyo Yuden", "ZY5"),
+    ("wch", "WCH", "WC"),
+    ("monolithic power", "MPS", "MPS"),
+    ("mps", "MPS", "MPS"),
+    ("xlsemi", "XLSEMI", "XLS"),
     ("wuerth", "Wurth", "WU"),
     ("würth", "Wurth", "WU"),
     ("kls", "Kls", "KL"),
@@ -1941,6 +2486,23 @@ KNOWN_MANUFACTURERS: tuple[tuple[str, str, str], ...] = (
     ("ezurio", "Ezurio", "EZU"),
     ("laird connectivity", "Ezurio", "EZU"),
     ("laird", "Ezurio", "EZU"),
+    ("pulse electronics", "Pulse", "PLS"),
+    ("pulse", "Pulse", "PLS"),
+    ("chilisin electronics", "Pulse", "PLS"),
+    ("chilisin elec", "Pulse", "PLS"),
+    ("chilisin", "Pulse", "PLS"),
+    ("sunlord", "Sunlord", "SLD"),
+    ("shenzhen sunlord", "Sunlord", "SLD"),
+    ("abracon", "Abracon", "ARC"),
+    ("winbond", "Winbond", "WI"),
+    ("silergy", "Silergy", "SLR"),
+    ("3peak", "3PEAK", "PEA"),
+    ("runic technology", "Runic Technology", "Z02"),
+    ("runic", "Runic Technology", "Z02"),
+    ("yangjie", "Yangjie", "YNJ"),
+    ("omron", "Omron", "OM"),
+    ("hongfa", "Hongfa", "HG"),
+    ("song chuan", "Song Chuan", "SO"),
     ("simsukian", "SIMSUKIAN", "SMK"),
     ("connfly", "Connfly", "CF"),
     ("eemb", "Eemb", "EM"),
@@ -2027,9 +2589,27 @@ def _build_manufacturer_registry(parsed: list[RuleEntry]) -> tuple[tuple[str, st
     return tuple(sorted(registry.values(), key=lambda item: len(item[0]), reverse=True))
 
 
-def load_rulebook(path: Path) -> RuleBook:
+_RULEBOOK_CACHE: OrderedDict[tuple[str, int, int], RuleBook] = OrderedDict()
+_RULEBOOK_CACHE_LOCK = Lock()
+_MAX_RULEBOOK_CACHE_ENTRIES = 8
+
+
+def load_rulebook(path: Path | str, *, use_cache: bool = True) -> RuleBook:
     """Read every populated rule field from the combined materials dictionary."""
-    with pd.ExcelFile(path) as workbook:
+    p = Path(path)
+    cache_key: tuple[str, int, int] | None = None
+    if use_cache:
+        try:
+            st = p.stat()
+            cache_key = (str(p.resolve()), st.st_mtime_ns, st.st_size)
+            with _RULEBOOK_CACHE_LOCK:
+                if cache_key in _RULEBOOK_CACHE:
+                    _RULEBOOK_CACHE.move_to_end(cache_key)
+                    return _RULEBOOK_CACHE[cache_key]
+        except OSError:
+            cache_key = None
+
+    with pd.ExcelFile(p) as workbook:
         sheet = _find_rules_sheet(workbook.sheet_names)
         raw = pd.read_excel(workbook, sheet_name=sheet, header=None, dtype=object)
     header_index: int | None = None
@@ -2062,8 +2642,8 @@ def load_rulebook(path: Path) -> RuleBook:
         )
 
     parsed: list[RuleEntry] = []
-    for _, row in raw.iloc[header_index + 1:].iterrows():
-        values = {field: _cell_text(row.iloc[index]) for field, index in column_indexes.items()}
+    for row_tuple in raw.iloc[header_index + 1:].itertuples(index=False, name=None):
+        values = {field: _cell_text(row_tuple[index]) for field, index in column_indexes.items()}
         if not any(values.values()):
             continue
         parsed.append(RuleEntry(**values))
@@ -2083,7 +2663,14 @@ def load_rulebook(path: Path) -> RuleBook:
         for material_type, attributes in grouped.items()
     }
     all_attributes = {name: tuple(entries) for name, entries in by_attribute.items()}
-    return RuleBook(tuple(parsed), indexed, all_attributes, _build_manufacturer_registry(parsed))
+    rb = RuleBook(tuple(parsed), indexed, all_attributes, _build_manufacturer_registry(parsed))
+    if use_cache and cache_key is not None:
+        with _RULEBOOK_CACHE_LOCK:
+            _RULEBOOK_CACHE[cache_key] = rb
+            _RULEBOOK_CACHE.move_to_end(cache_key)
+            while len(_RULEBOOK_CACHE) > _MAX_RULEBOOK_CACHE_ENTRIES:
+                _RULEBOOK_CACHE.popitem(last=False)
+    return rb
 
 
 def validate_erp_rules(record: PartRecord, rulebook: RuleBook) -> list[str]:

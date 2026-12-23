@@ -1329,3 +1329,200 @@ def test_find_ref_near_misses_single_ref_strict_index_diff():
     nm3 = _find_ref_near_misses({"LED1"}, {"T2R_LED1"})
     assert len(nm3) == 0
 
+
+def test_multi_file_generic_ebom_sheets_auto_resolve_lr_pairs_by_content_without_name_hints(tmp_path):
+    """4 opaque files all with sheet 'E-BOM' and NO project metadata must auto-map to ST1/ST2/T1/T2 L+R pairs."""
+    f_st1 = tmp_path / "bom_a.xlsx"
+    f_t1 = tmp_path / "bom_b.xlsx"
+    f_st2 = tmp_path / "bom_c.xlsx"
+    f_t2 = tmp_path / "bom_d.xlsx"
+    erp_file = tmp_path / "BOMT01.xlsx"
+
+    _write_book(f_st1, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 2, "B1, B2"],
+        ["GCJ31CR71H225KA12L", "CAP 2.2uF 50V 1206", 4, "C1, C2, C5, C6"],
+        ["AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 2, "C32, C33"],
+        ["ACX114YUQ-13R", "TRAN SOT-363", 1, "Q7"],
+    ])
+    _write_book(f_t1, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 2, "B1, B2"],
+        ["GCJ31CR71H225KA12L", "CAP 2.2uF 50V 1206", 2, "C1, C2"],
+        ["AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 2, "C14, C15"],
+        ["AC0603FR-07130KL", "RES 130K 0603", 1, "R26"],
+    ])
+    _write_book(f_st2, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 2, "C1, C2"],
+        ["LA.G6SP.02", "Amber LED", 2, "LED1, LED2"],
+    ])
+    _write_book(f_t2, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 1, "C1"],
+        ["LY.G6SP.02", "Yellow LED", 1, "LED1"],
+    ])
+    _write_book(erp_file, "BOMT01", ["Part Number", "Value", "Qty", "Part"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 8, "ST1L_B1, ST1R_B1, ST1L_B2, ST1R_B2, T1L_B1, T1R_B1, T1L_B2, T1R_B2"],
+        ["GCJ31CR71H225KA12L", "CAP 2.2uF 50V 1206", 12, "ST1L_C1, ST1R_C1, ST1L_C2, ST1R_C2, ST1L_C5, ST1R_C5, ST1L_C6, ST1R_C6, T1L_C1, T1R_C1, T1L_C2, T1R_C2"],
+        # Genuine ERP typo on ST2: only ST2L_C1 and ST2R_C2 instead of C1+C2 on both sides (12 instead of 14)
+        ["AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 12, "ST1L_C32, ST1R_C32, ST1L_C33, ST1R_C33, ST2L_C1, ST2R_C2, T1L_C14, T1R_C14, T1L_C15, T1R_C15, T2L_C1, T2R_C1"],
+        ["ACX114YUQ-13R", "TRAN SOT-363", 2, "ST1L_Q7, ST1R_Q7"],
+        ["AC0603FR-07130KL", "RES 130K 0603", 2, "T1L_R26, T1R_R26"],
+        ["LA.G6SP.02", "Amber LED", 4, "ST2L_LED1, ST2R_LED1, ST2L_LED2, ST2R_LED2"],
+        ["LY.G6SP.02", "Yellow LED", 2, "T2L_LED1, T2R_LED1"],
+    ])
+
+    res = compare_workbooks([f_st1, f_t1, f_st2, f_t2], erp_file)
+    by_pn = {r["Part Number"]: r for r in res.rows}
+
+    for pn in ("ZTL432AQFTA", "GCJ31CR71H225KA12L", "ACX114YUQ-13R", "AC0603FR-07130KL", "LA.G6SP.02", "LY.G6SP.02"):
+        assert by_pn[pn]["Durum"] == "UYGUN", f"{pn} unexpected: {by_pn[pn]}"
+
+    # Genuine missing ST2L_C2 & ST2R_C1 in ERP must be caught cleanly
+    cap_row = by_pn["AC0603KPX7R9BB102"]
+    assert cap_row["Durum"] == "HATA"
+    assert cap_row["Müşteri Qty"] == "14"
+    assert cap_row["ERP Qty"] == "12"
+    assert "ST2L_C2" in cap_row["Hata/Uyarı Durumu"]
+    assert "ST2R_C1" in cap_row["Hata/Uyarı Durumu"]
+
+
+def test_multi_file_ebom_with_project_name_and_filename_lr_resolution(tmp_path):
+    """Filenames (StopTail1.xlsx, Turn2.xlsx) and in-sheet 'Project Name' (with 'RL' = Rear Lamp) resolve L+R pairs."""
+    f_st1 = tmp_path / "StopTail1.xlsx"
+    f_t1 = tmp_path / "opaque_upload_01.xlsx"
+    f_t2 = tmp_path / "Turn2.xlsx"
+    erp_file = tmp_path / "BOMT01.xlsx"
+
+    _write_book(f_st1, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 2, "B1, B2"],
+    ])
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "E-BOM"
+    ws.append(["Part Number", "Description", "Quantity", "Designator"])
+    ws.append(["AC0603FR-07130KL", "RES 130K 0603", 1, "R26"])
+    ws.append(["AC0603FR-07140KL", "RES 140K 0603", 1, "R27"])
+    ws.append([None, None, None, None])
+    ws.append(["Project Name", "MAN RL Upper Turn1", None, None])
+    wb.save(f_t1)
+    wb.close()
+
+    _write_book(f_t2, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["LY.G6SP.02", "Yellow LED", 1, "LED1"],
+    ])
+    _write_book(erp_file, "BOMT01", ["Part Number", "Value", "Qty", "Part"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 4, "ST1L_B1, ST1R_B1, ST1L_B2, ST1R_B2"],
+        ["AC0603FR-07130KL", "RES 130K 0603", 2, "T1L_R26, T1R_R26"],
+        ["AC0603FR-07140KL", "RES 140K 0603", 2, "T1L_R27, T1R_R27"],
+        ["LY.G6SP.02", "Yellow LED", 2, "T2L_LED1, T2R_LED1"],
+    ])
+
+    res = compare_workbooks([f_st1, f_t1, f_t2], erp_file)
+    for row in res.rows:
+        assert row["Durum"] == "UYGUN", f"Unexpected issue on {row['Part Number']}: {row['Hata/Uyarı Durumu']}"
+
+
+def test_explicit_separate_left_and_right_files_are_not_doubled(tmp_path):
+    """When customer provides separate Left and Right files, each maps to its single side without doubling."""
+    f_left = tmp_path / "StopTail1_L.xlsx"
+    f_right = tmp_path / "StopTail1_R.xlsx"
+    erp_file = tmp_path / "BOMT01.xlsx"
+
+    _write_book(f_left, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 2, "B1, B2"],
+        ["AC0603FR-0710KL", "RES 10K 0603", 1, "R1"],
+    ])
+    _write_book(f_right, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 2, "B1, B2"],
+        ["AC0603FR-0710KL", "RES 10K 0603", 1, "R1"],
+    ])
+    _write_book(erp_file, "BOMT01", ["Part Number", "Value", "Qty", "Part"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 4, "ST1L_B1, ST1R_B1, ST1L_B2, ST1R_B2"],
+        ["AC0603FR-0710KL", "RES 10K 0603", 2, "ST1L_R1, ST1R_R1"],
+    ])
+
+    # Both L and R supplied -> total matches ERP (4 and 2), NOT doubled to 8 and 4
+    res_both = compare_workbooks([f_left, f_right], erp_file)
+    for row in res_both.rows:
+        assert row["Durum"] == "UYGUN", f"Unexpected: {row}"
+
+    # Only L supplied explicitly -> maps to ST1L only, so missing ST1R is caught
+    res_left_only = compare_workbooks([f_left], erp_file)
+    by_pn = {r["Part Number"]: r for r in res_left_only.rows}
+    assert by_pn["ZTL432AQFTA"]["Durum"] == "HATA"
+    assert by_pn["ZTL432AQFTA"]["Müşteri Qty"] == "2"
+    assert by_pn["ZTL432AQFTA"]["ERP Qty"] == "4"
+
+
+def test_two_opaque_duplicate_side_files_split_across_lr_pair_without_quadrupling(tmp_path):
+    """Two identically structured opaque files matching the same L/R ERP pair split into L and R (2x, not 4x)."""
+    f_a = tmp_path / "side_a.xlsx"
+    f_b = tmp_path / "side_b.xlsx"
+    erp_file = tmp_path / "BOMT01.xlsx"
+
+    _write_book(f_a, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 2, "B1, B2"],
+        ["AC0603FR-0710KL", "RES 10K 0603", 1, "R1"],
+    ])
+    _write_book(f_b, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 2, "B1, B2"],
+        ["AC0603FR-0710KL", "RES 10K 0603", 1, "R1"],
+    ])
+    _write_book(erp_file, "BOMT01", ["Part Number", "Value", "Qty", "Part"], [
+        ["ZTL432AQFTA", "Voltage Ref SOT23", 4, "ST1L_B1, ST1R_B1, ST1L_B2, ST1R_B2"],
+        ["AC0603FR-0710KL", "RES 10K 0603", 2, "ST1L_R1, ST1R_R1"],
+    ])
+
+    res = compare_workbooks([f_a, f_b], erp_file)
+    for row in res.rows:
+        assert row["Durum"] == "UYGUN", f"Unexpected: {row}"
+
+
+def test_universal_lr_naming_variants_bare_lr_lh_rh_infix_and_suffix(tmp_path):
+    """Auto-detect L/R symmetry for L_/R_, LH_/RH_, FOG_L_/FOG_R_, and suffix _L/_R ERP conventions."""
+    variants = [
+        ("bare_lr", "L_R1, R_R1, L_R2, R_R2", "L_C1, R_C1"),
+        ("lh_rh", "LH_R1, RH_R1, LH_R2, RH_R2", "LH_C1, RH_C1"),
+        ("infix_lr", "FOG_L_R1, FOG_R_R1, FOG_L_R2, FOG_R_R2", "FOG_L_C1, FOG_R_C1"),
+        ("suffix_lr", "R1_L, R1_R, R2_L, R2_R", "C1_L, C1_R"),
+    ]
+    for name, r_refs, c_refs in variants:
+        cust = tmp_path / f"cust_{name}.xlsx"
+        erp = tmp_path / f"erp_{name}.xlsx"
+        _write_book(cust, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+            ["RC0603FR-0710KL", "RES 10K 0603", 2, "R1, R2"],
+            ["AC0603KRX7R9BB104", "CAP 100nF 50V 0603", 1, "C1"],
+        ])
+        _write_book(erp, "ERP", ["Part Number", "Description", "Qty", "Part"], [
+            ["RC0603FR-0710KL", "RES 10K 0603 SMD", 4, r_refs],
+            ["AC0603KRX7R9BB104", "CAP 100nF 50V 0603 SMD", 2, c_refs],
+        ])
+        res = compare_workbooks(cust, erp)
+        for row in res.rows:
+            assert row["Durum"] == "UYGUN", f"Variant {name} failed on {row['Part Number']}: {row['Hata/Uyarı Durumu']}"
+
+
+def test_non_mirror_prefixes_ending_in_l_and_r_are_not_falsely_paired(tmp_path):
+    """Unrelated boards whose prefixes happen to end in L and R (e.g. CL vs CR) must NOT be paired or doubled."""
+    f_cl = tmp_path / "CL.xlsx"
+    f_cr = tmp_path / "CR.xlsx"
+    erp_file = tmp_path / "ERP.xlsx"
+
+    _write_book(f_cl, "BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["MCU-001", "STM32 MCU", 1, "U1"],
+        ["RC0603FR-0710KL", "RES 10K 0603", 2, "R1, R2"],
+    ])
+    _write_book(f_cr, "BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["CHG-IC-002", "Charger IC", 1, "U10"],
+        ["IND-10UH", "Inductor 10uH", 2, "L10, L11"],
+    ])
+    _write_book(erp_file, "ERP", ["Part Number", "Description", "Qty", "Part"], [
+        ["MCU-001", "STM32 MCU SMD", 1, "CL_U1"],
+        ["RC0603FR-0710KL", "RES 10K 0603 SMD", 2, "CL_R1, CL_R2"],
+        ["CHG-IC-002", "Charger IC SMD", 1, "CR_U10"],
+        ["IND-10UH", "Inductor 10uH SMD", 2, "CR_L10, CR_L11"],
+    ])
+
+    res = compare_workbooks([f_cl, f_cr], erp_file)
+    for row in res.rows:
+        assert row["Durum"] == "UYGUN", f"Unexpected false L/R pairing on {row['Part Number']}: {row['Hata/Uyarı Durumu']}"
+
+

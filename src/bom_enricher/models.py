@@ -27,6 +27,7 @@ class CustomerBomRow:
     source_row: int = 0
     source_sheet: str = ""
     source_file: str = ""
+    source_project: str = ""
     status: str = ""
     material_type: str = ""
     row_number: int = 0

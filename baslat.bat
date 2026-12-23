@@ -33,8 +33,16 @@ if not exist ".venv\Scripts\python.exe" (
     )
 )
 
-echo [3/3] Web sunucusu baslatiliyor...
+echo [3/3] Yerel AI (Ollama) ve Web sunucusu baslatiliyor...
 echo.
+netstat -aon | findstr :11434 | findstr LISTENING >nul 2>nul
+if errorlevel 1 (
+    if exist "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" (
+        echo [AI] Yerel Ollama servisi arka planda baslatiliyor...
+        start "" /B "%LOCALAPPDATA%\Programs\Ollama\ollama.exe" serve >nul 2>nul
+        timeout /t 2 /nobreak >nul
+    )
+)
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr :8000 ^| findstr LISTENING') do (
     taskkill /f /pid %%a >nul 2>nul
 )

@@ -43,6 +43,50 @@ def _create_sample_pdf(title: str, pn: str, bullet_points: list[str]) -> bytes:
     return buffer.getvalue()
 
 
+def test_identity_pdf_replaces_filename_specs(rulebook):
+    pdf = _create_sample_pdf("Chip Resistor", "RC0603FR-0747KL", ["47k Ohm 0603 1%"])
+    result = analyze_single_datasheet("RC0603FR-0710KL.pdf", pdf, rulebook)
+    assert result.part_number == "RC0603FR-0747KL"
+    assert result.raw_specs["resistance_str"] == "47k"
+    assert "4702" in result.suggested_erp_code
+
+
+def test_identity_pdf_explicit_target_conflict_blocks_cache(tmp_path, rulebook):
+    from bom_enricher.component_store import ComponentStore
+
+    store = ComponentStore(tmp_path / "lookup.db")
+    pdf = _create_sample_pdf("Chip Resistor", "RC0603FR-0747KL", ["47k Ohm 0603 1%"])
+    result = analyze_single_datasheet("test.pdf", pdf, rulebook, "RC0603FR-0710KL", store=store, use_cache=True)
+    assert result.error and "RC0603FR-0747KL" in result.error
+    assert not result.suggested_erp_code
+    assert store.get("RC0603FR-0710KL") is None
+
+
+def test_identity_pdf_multiple_parts_need_selection(rulebook):
+    pdf = _create_sample_pdf("Chip Resistor", "RC0603FR-0747KL", ["RC0603FR-0710KL 10k Ohm", "RC0603FR-0747KL 47k Ohm"])
+    result = analyze_single_datasheet("manual.pdf", pdf, rulebook)
+    assert result.is_catalog
+    assert not result.suggested_erp_code
+
+
+def test_identity_approved_pdf_checks_target_without_cloud(tmp_path, rulebook, monkeypatch):
+    from bom_enricher.component_store import ComponentStore
+    from bom_enricher.providers import CloudLLMClient
+
+    store = ComponentStore(tmp_path / "approved.db")
+    store.verify_and_save(part_number="LM358DR", material_type="AMP", rulebook=rulebook,
+                          specs={"package": "SOIC-8", "mounting": "SMD", "manufacturer": "Texas Instruments"})
+    monkeypatch.setattr(CloudLLMClient, "is_available", lambda self: True)
+    monkeypatch.setattr(CloudLLMClient, "extract_specs_from_text",
+                        lambda *args, **kwargs: pytest.fail("Approved PDF should stay local"))
+    pdf = _create_sample_pdf("Operational Amplifier", "LM358DR", ["Through hole"])
+    result = analyze_single_datasheet("LM358DR.pdf", pdf, rulebook, "LM358DR", store=store, use_cache=True)
+    assert result.is_verified
+    other = _create_sample_pdf("Operational Amplifier", "LM358P", ["Through hole"])
+    mismatch = analyze_single_datasheet("LM358DR.pdf", other, rulebook, "LM358DR", store=store, use_cache=True)
+    assert mismatch.error and not mismatch.suggested_erp_code
+
+
 def test_decode_samsung_capacitor_part_number():
     specs = decode_manufacturer_pn("CL21B104KBCNNNC")
     assert specs["manufacturer"] == "Samsung"

@@ -819,13 +819,21 @@ def compare_descriptions(customer_text: str, erp_text: str, mpn_matched: bool = 
             # When MPN is verified identical, skip secondary clamp/breakdown voltage ratings on non-capacitors
             skip_voltage = mpn_matched and (is_clamp_or_protection or not is_capacitor)
             if not skip_voltage:
-                best_pair = min(
-                    ((v, e) for v in cust_specs.voltages for e in erp_specs.voltages),
-                    key=lambda p: abs(p[0] - p[1]),
+                is_min_req = bool(
+                    re.search(
+                        r"\b(?:\d+(?:\.\d+)?)\s*[vV]\s*(?:ve\s+)?(?:üzeri|uzeri|en\s*az|min|minimum|\+)|(?:min|minimum|en\s*az)\s*(?:\d+(?:\.\d+)?)\s*[vV]\b",
+                        cust_clean,
+                        re.IGNORECASE,
+                    )
                 )
-                contradictions.append(
-                    f"Açıklama Çelişkisi (Voltaj farklı: Müşteri {best_pair[0]}V, ERP {best_pair[1]}V)"
-                )
+                if not (is_min_req and max(erp_specs.voltages) >= min(cust_specs.voltages)):
+                    best_pair = min(
+                        ((v, e) for v in cust_specs.voltages for e in erp_specs.voltages),
+                        key=lambda p: abs(p[0] - p[1]),
+                    )
+                    contradictions.append(
+                        f"Açıklama Çelişkisi (Voltaj farklı: Müşteri {best_pair[0]}V, ERP {best_pair[1]}V)"
+                    )
 
     # 5. Check Tolerance
     if cust_specs.tolerances and erp_specs.tolerances:

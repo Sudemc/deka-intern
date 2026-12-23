@@ -43,7 +43,11 @@
       color: var(--gray-800);
       line-height: 1.5;
     }
-    button, input { font: inherit; }
+    button, input, select, textarea { font: inherit; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--deka-red);
+      outline-offset: 2px;
+    }
 
     /* Top Red Corporate Header */
     .portal-topbar {
@@ -239,6 +243,8 @@
       border-radius: 6px;
       padding: 4px 10px;
       letter-spacing: 0.5px;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .card-body {
       padding: 24px;
@@ -488,7 +494,7 @@
       cursor: default;
     }
     .hint {
-      color: var(--gray-400);
+      color: var(--gray-500);
       font-size: 11px;
     }
 
@@ -617,13 +623,13 @@
       border-color: var(--gray-400);
     }
     .secondary.green {
-      background: var(--green);
-      border-color: var(--green);
+      background: #15803d;
+      border-color: #15803d;
       color: #ffffff;
     }
     .secondary.green:hover {
-      background: #15803d;
-      border-color: #15803d;
+      background: #166534;
+      border-color: #166534;
     }
 
     /* Metrics Strip */
@@ -707,17 +713,22 @@
     }
     .pill-hata {
       background: var(--deka-red-light);
-      color: var(--deka-red);
+      color: #b91c1c;
       border: 1px solid var(--deka-red-border);
     }
     .pill-uyari {
       background: var(--amber-light);
-      color: var(--amber);
+      color: #b45309;
       border: 1px solid var(--amber-border);
+    }
+    .pill-near {
+      background: #f0fdfa;
+      color: #0f766e;
+      border: 1px solid #99f6e4;
     }
     .pill-uygun {
       background: var(--green-light);
-      color: var(--green);
+      color: #15803d;
       border: 1px solid var(--green-border);
     }
     .pill-gray {
@@ -727,7 +738,7 @@
     }
     .pill-blue {
       background: var(--blue-light);
-      color: var(--blue);
+      color: #1d4ed8;
       border: 1px solid var(--blue-border);
     }
     .pill-method-fast {
@@ -852,7 +863,8 @@
       font-size: 13px;
       font-weight: 600;
       color: var(--gray-800);
-      word-break: break-all;
+      word-break: normal;
+      overflow-wrap: anywhere;
     }
     .btn-copy {
       background: #ffffff;
@@ -976,6 +988,11 @@
       border: 1px solid #fde68a;
       color: #92400e;
     }
+    .llm-banner-error {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+    }
     .llm-pill {
       font-size: 11px;
       font-weight: 600;
@@ -989,6 +1006,7 @@
     .llm-pill-standby { background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd; }
     .llm-pill-timeout { background: #ffedd5; color: #c2410c; border: 1px solid #fdba74; }
     .llm-pill-offline { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+    .llm-pill-error { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
 
     .llm-table {
       width: 100%;
@@ -1095,7 +1113,450 @@
       background: var(--gray-50);
     }
 
-    /* Toast */
+    /* Batch Summary Strip (Datasheet multi-item runs) */
+    .batch-summary-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 24px;
+      background: var(--gray-50);
+      border-bottom: 1px solid var(--gray-200);
+      font-size: 12px;
+    }
+    .batch-summary-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    /* Optional Rules Collapse */
+    .rules-collapse {
+      border: 1px solid var(--gray-200);
+      border-radius: 8px;
+      background: var(--gray-50);
+      overflow: hidden;
+    }
+    .rules-collapse-summary {
+      padding: 10px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--gray-700);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      user-select: none;
+    }
+    .rules-collapse-summary:hover {
+      background: var(--gray-100);
+    }
+    .rules-collapse-body {
+      padding: 12px 14px;
+      border-top: 1px solid var(--gray-200);
+      background: #ffffff;
+    }
+    .card-alert-error {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 12px;
+      color: #991b1b;
+      line-height: 1.5;
+    }
+    .card-alert-info {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 12px;
+      color: #92400e;
+      line-height: 1.5;
+    }
+    .datasheet-link-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #1d4ed8;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 6px;
+      padding: 4px 10px;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background 0.15s;
+    }
+    .datasheet-link-btn:hover {
+      background: #dbeafe;
+    }
+
+    /* Kompakt Tek Satır Sistem Durum Çubuğu */
+    .system-status-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      background: #ffffff;
+      border: 1px solid var(--gray-200);
+      border-radius: 10px;
+      padding: 10px 16px;
+      box-shadow: var(--shadow-sm);
+    }
+    .status-strip-items {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 18px;
+    }
+    .status-strip-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--gray-700);
+    }
+    .status-strip-label {
+      color: var(--gray-500);
+      font-weight: 600;
+    }
+    .status-strip-val {
+      font-weight: 700;
+      color: var(--gray-800);
+    }
+    .status-strip-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--gray-200);
+    }
+    /* Sade Tek Sütun Datasheet Giriş Alanı */
+    .ds-input-card {
+      background: #ffffff;
+      border: 1px solid var(--gray-200);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+    .ds-input-body {
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .ds-mpn-textarea {
+      width: 100%;
+      min-height: 76px;
+      padding: 11px 14px;
+      border: 1.5px solid var(--gray-300);
+      border-radius: 8px;
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      resize: vertical;
+      line-height: 1.5;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .ds-mpn-textarea:focus {
+      border-color: var(--deka-red);
+      box-shadow: 0 0 0 3px rgba(202, 19, 13, 0.08);
+      outline: none;
+    }
+    .ds-pdf-compact {
+      border: 1.5px dashed var(--gray-300);
+      border-radius: 8px;
+      background: var(--gray-50);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .ds-pdf-compact:hover, .ds-pdf-compact.over {
+      background: var(--deka-red-light);
+      border-color: var(--deka-red);
+    }
+    .ds-action-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-top: 6px;
+    }
+    .ds-action-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .ds-action-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--gray-600);
+    }
+
+    /* Toplu Sorgu Kompakt Master-Detail Tablosu */
+    .batch-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 12px 20px;
+      background: var(--gray-50);
+      border-bottom: 1px solid var(--gray-200);
+    }
+    .batch-filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .batch-filter-btn {
+      background: #ffffff;
+      border: 1px solid var(--gray-300);
+      color: var(--gray-700);
+      border-radius: 16px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .batch-filter-btn:hover {
+      border-color: var(--gray-400);
+      background: var(--gray-100);
+    }
+    .batch-filter-btn.active {
+      background: var(--deka-red);
+      border-color: var(--deka-red);
+      color: #ffffff;
+    }
+    .batch-search-input {
+      padding: 5px 10px;
+      border: 1px solid var(--gray-300);
+      border-radius: 6px;
+      font-size: 12px;
+      min-width: 265px;
+      background: #ffffff;
+    }
+    .ds-batch-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .ds-batch-table th {
+      background: #f8fafc;
+      color: var(--gray-600);
+      font-weight: 700;
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--gray-200);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+    .ds-batch-table tr.batch-row {
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .ds-batch-table tr.batch-row:hover {
+      background: #f8fafc;
+    }
+    .ds-batch-table tr.batch-row.expanded {
+      background: #fef2f2;
+    }
+    .ds-batch-table tr.batch-row.expanded td:first-child {
+      box-shadow: inset 3px 0 0 var(--deka-red);
+    }
+    .ds-batch-table tr.batch-row td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--gray-200);
+      vertical-align: middle;
+      color: var(--gray-700);
+    }
+    .ds-batch-table tr.batch-detail-row > td {
+      padding: 16px 20px;
+      background: #f8fafc;
+      border-bottom: 2px solid var(--gray-300);
+    }
+    .batch-cell-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-weight: 700;
+      color: #1e40af;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .batch-cell-desc {
+      max-width: 360px;
+      line-height: 1.4;
+    }
+    .batch-desc-primary {
+      font-weight: 600;
+      color: var(--gray-800);
+    }
+    .batch-desc-sub {
+      font-size: 11px;
+      color: #15803d;
+      margin-top: 2px;
+    }
+    .btn-copy-mini {
+      background: #ffffff;
+      border: 1px solid var(--gray-300);
+      color: var(--gray-600);
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 11px;
+      cursor: pointer;
+      margin-left: 4px;
+      transition: all 0.12s;
+    }
+    .btn-copy-mini:hover {
+      border-color: var(--deka-red);
+      color: var(--deka-red);
+      background: var(--deka-red-light);
+    }
+    .btn-batch-detail {
+      background: #ffffff;
+      border: 1px solid var(--gray-300);
+      color: var(--gray-700);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-batch-detail:hover {
+      border-color: var(--deka-red);
+      color: var(--deka-red);
+    }
+    .pill-golden-record {
+      background: #fefce8;
+      color: #854d0e;
+      border: 1px solid #fde047;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pill-memory-cache {
+      background: #eff6ff;
+      color: #1e40af;
+      border: 1px solid #bfdbfe;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pill-distributor {
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .btn-sample-chip {
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      color: var(--gray-700);
+      border-radius: 14px;
+      padding: 3px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn-sample-chip:hover {
+      background: #e2e8f0;
+      border-color: #94a3b8;
+      color: var(--gray-900);
+    }
+    /* Inline Verify Drawer */
+    .verify-inline-drawer {
+      margin-top: 14px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      background: #f9fafb;
+      overflow: hidden;
+    }
+    .btn-toggle-verify {
+      padding: 10px 14px;
+      background: #f3f4f6;
+      cursor: pointer;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+      font-size: 13px;
+      color: var(--gray-800);
+    }
+    .btn-toggle-verify:hover {
+      background: #e5e7eb;
+    }
+    .verify-inline-content {
+      padding: 14px;
+      border-top: 1px solid #e5e7eb;
+      background: #ffffff;
+    }
+    .verify-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .verify-field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .verify-field label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--gray-600);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .verify-field input, .verify-field select {
+      font-size: 12px;
+      padding: 6px 10px;
+      border: 1px solid var(--gray-300);
+      border-radius: 6px;
+      background: #ffffff;
+      outline: none;
+    }
+    .verify-field input:focus, .verify-field select:focus {
+      border-color: var(--deka-red);
+    }
+    .btn-save-golden {
+      background: #15803d;
+      color: #ffffff;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 16px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s;
+    }
+    .btn-save-golden:hover {
+      background: #166534;
+    }
     .toast {
       position: fixed;
       right: 24px;
@@ -1165,6 +1626,23 @@
         width: 100%;
         flex-direction: column;
       }
+      .upload {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+      }
+      .upload .pick {
+        width: 100%;
+      }
+      .status-strip-divider {
+        display: none;
+      }
+      .ds-mpn-textarea {
+        min-height: 104px;
+      }
+      .batch-search-input {
+        min-width: 100%;
+      }
     }
   </style>
 </head>
@@ -1179,18 +1657,18 @@
     </div>
 
     <!-- Navigation Tabs -->
-    <div class="portal-tabs">
-      <button class="nav-tab active" id="tab-btn-bom" type="button" onclick="switchTab('bom')">
+    <div class="portal-tabs" role="tablist" aria-label="Modül Seçimi">
+      <button class="nav-tab active" id="tab-btn-bom" type="button" role="tab" aria-selected="true" aria-controls="view-bom" onclick="switchTab('bom')">
         <span>📊 BOM Karşılaştırma</span>
       </button>
-      <button class="nav-tab" id="tab-btn-datasheet" type="button" onclick="switchTab('datasheet')">
+      <button class="nav-tab" id="tab-btn-datasheet" type="button" role="tab" aria-selected="false" aria-controls="view-datasheet" onclick="switchTab('datasheet')">
         <span>📑 Datasheet & ERP Eşleme</span>
       </button>
     </div>
 
     <div class="portal-top-badge">
-      <span class="badge-dot"></span>
-      <span>Çevrimdışı Sistem</span>
+      <span class="badge-dot" aria-hidden="true"></span>
+      <span id="topbar-mode-text">Çevrimdışı Sistem</span>
     </div>
   </header>
 
@@ -1375,150 +1853,202 @@
     </div>
 
     <!-- ═══════════════════════════════════════════════════════════ -->
-    <!-- TAB 2: DATASHEET ANALİZİ & ERP EŞLEME (YENİ MODÜL)          -->
+    <!-- TAB 2: DATASHEET ANALİZİ & ERP EŞLEME (SADELEŞTİRİLMİŞ)     -->
     <!-- ═══════════════════════════════════════════════════════════ -->
-    <div class="tab-view" id="view-datasheet">
+    <div class="tab-view" id="view-datasheet" role="tabpanel" aria-labelledby="tab-btn-datasheet">
 
-      <!-- Page Heading -->
-      <section class="page-heading">
-        <div>
-          <div class="eyebrow">ERP Sözlük & Özellik Entegrasyonu</div>
-          <h1>Datasheet Analizi & ERP Eşleme</h1>
-          <p>Bileşen datasheet PDF'lerini yükleyin; teknik özellikleri otomatik çıkarıp Malzeme_Tipleri kurallarıyla eşleştirin.</p>
+      <!-- Kompakt Tek Satır Durum & Hafıza Çubuğu -->
+      <section class="system-status-bar" id="system-status-bar" aria-label="Sistem Durumu">
+        <div class="status-strip-items">
+          <div class="status-strip-item" id="card-status-memory">
+            <span>💾</span>
+            <span class="status-strip-label">Hafıza:</span>
+            <span class="status-strip-val"><span id="status-memory-total">0</span> kayıt</span>
+            <span style="font-size:11px;font-weight:700;color:#15803d;" id="status-memory-verified-box">(<span id="status-memory-verified">0</span> Onaylı)</span>
+          </div>
+          <span class="status-strip-divider" aria-hidden="true"></span>
+          <div class="status-strip-item">
+            <span>🌐</span>
+            <span class="status-strip-label">Katalog API:</span>
+            <span class="status-strip-val" id="status-distributor-text">Kontrol ediliyor...</span>
+            <span class="pill pill-blue" id="status-distributor-badge" style="font-size:9px;padding:1px 6px;">...</span>
+          </div>
+          <span class="status-strip-divider" aria-hidden="true"></span>
+          <div class="status-strip-item">
+            <span>🧠</span>
+            <span class="status-strip-label">AI:</span>
+            <span class="status-strip-val" id="status-ai-text">Kontrol ediliyor...</span>
+            <span class="pill pill-gray" id="status-ai-badge" style="font-size:9px;padding:1px 6px;">...</span>
+          </div>
         </div>
-        <div class="heading-meta">
-          <img src="/static/deka-bird.png" alt="DEKA" style="height:18px;width:auto">
-          <span>DEKA Elektronik · Ar-Ge</span>
-        </div>
+        <button type="button" class="secondary" id="btn-toggle-library" style="padding:6px 12px;font-size:12px;">📚 Kayıtlı Hafıza (Golden Record)</button>
       </section>
 
-      <!-- Workspace Grid -->
-      <section class="workspace-grid">
+      <!-- Sade Tek Sütun Sorgu & PDF Yükleme Kartı -->
+      <section class="ds-input-card">
+        <div class="card-head" style="padding:14px 24px;">
+          <div>
+            <div class="card-title">Ürün Kodu (MPN) veya Datasheet PDF Çözümle</div>
+            <div class="card-subtitle">Tek bir kod veya alt alta birden fazla ürün kodu yapıştırın, ya da PDF datasheet ekleyin.</div>
+          </div>
+          <span class="hint" style="white-space:nowrap;">Maks. 50 MPN / 25 PDF</span>
+        </div>
 
-        <!-- Input Card -->
-        <article class="card">
-          <div class="card-head">
+        <form id="datasheet-form" class="ds-input-body">
+          <!-- MPN Giriş Alanı -->
+          <div>
+            <textarea
+              id="ds-mpn-input"
+              name="mpn_input"
+              class="ds-mpn-textarea"
+              rows="3"
+              placeholder="Üretici ürün kodlarını (MPN) yazın veya alt alta / noktalı virgülle yapıştırın... (Enter: çözümle · Shift+Enter: yeni satır)"
+            ></textarea>
+          </div>
+
+          <!-- Kompakt PDF Ekleme Alanı -->
+          <div class="ds-pdf-compact" id="ds-pdf-zone">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+              <div class="file-icon pdf" style="width:34px;height:34px;font-size:10px;">PDF</div>
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:12px;font-weight:600;color:var(--gray-800);">PDF Datasheet Ekle (Opsiyonel)</div>
+                <div style="font-size:11px;color:var(--gray-500);">PDF dosyasını sürükleyin veya seçin; dosya adından MPN otomatik okunur.</div>
+                <div class="file-selected" id="ds-pdf-count"></div>
+              </div>
+            </div>
+            <button class="pick" type="button" id="ds-pdf-pick">PDF Seç</button>
+            <input type="file" id="ds-pdf-input" accept=".pdf" multiple hidden>
+          </div>
+
+          <!-- Seçilen PDF Listesi -->
+          <div class="pdf-items-list" id="ds-pdf-list" style="display:none;margin-top:0;"></div>
+
+          <!-- Aksiyon Çubuğu -->
+          <div class="ds-action-bar">
+            <div class="ds-action-left">
+              <button class="primary" id="ds-submit-button" type="submit">
+                <span>Çözümle ve ERP Eşle</span>
+                <span aria-hidden="true">→</span>
+              </button>
+              <button type="button" id="btn-mpn-clear" class="secondary" style="padding:10px 14px;">Temizle</button>
+            </div>
+            <div class="ds-action-right">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;" title="Kayıtlı önbelleği atlayıp doğrudan canlı Distribütör API üzerinden taze sorgulama yap">
+                <input type="checkbox" id="ds-force-refresh">
+                <span>🔄 Canlı API Zorla</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Özel Kural Dosyası (Kapalı) -->
+          <details class="rules-collapse" id="ds-rules-details">
+            <summary class="rules-collapse-summary">
+              <span>⚙️ Özel Kural Dosyası (Malzeme_Tipleri.xlsx)</span>
+              <span class="pill pill-uygun" id="ds-rules-pill" style="font-size:10px;padding:2px 8px;">Varsayılan DEKA Kuralları Yüklü</span>
+            </summary>
+            <div class="rules-collapse-body">
+              <div class="upload" id="ds-rules-zone" style="min-height:56px;padding:10px 14px;">
+                <div class="file-icon">XLSX</div>
+                <div class="upload-copy">
+                  <div class="upload-title">Özel Malzeme_Tipleri.xlsx Seçin (Opsiyonel)</div>
+                  <div class="upload-desc">Boş bırakırsanız sistemdeki güncel DEKA ERP kuralları (data/rules.xlsx) otomatik kullanılır.</div>
+                  <div class="file-selected" id="ds-rules-name"></div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button class="pick" type="button" id="ds-rules-pick">Excel Seçin</button>
+                  <button type="button" id="ds-rules-clear" class="btn-remove-pdf" style="display:none;font-size:16px;cursor:pointer;" title="Kaldır ve varsayılan kural setini kullan">✕</button>
+                </div>
+                <input type="file" id="ds-rules-input" accept=".xlsx" hidden>
+              </div>
+            </div>
+          </details>
+        </form>
+      </section>
+
+      <!-- Component Memory & Library Card (Collapsible) -->
+      <section class="card" id="component-library-section" style="display:none; margin-bottom:24px;">
+        <div class="card-head" style="display:flex; align-items:center; justify-content:space-between;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:20px;">📚</span>
             <div>
-              <div class="card-title">Datasheet ve Kural Dosyalarını Yükleyin</div>
-              <div class="card-subtitle">Tek veya birden fazla PDF datasheet ile Malzeme_Tipleri.xlsx dosyanızı ekleyin.</div>
-            </div>
-            <div class="step-pill">01 / DATASHEET</div>
-          </div>
-          <div class="card-body">
-            <form id="datasheet-form">
-              <div class="uploads">
-
-                <!-- 1. Datasheet PDF Dropzone -->
-                <div class="upload" id="ds-pdf-zone">
-                  <div class="file-icon pdf">PDF</div>
-                  <div class="upload-copy">
-                    <div class="upload-title">Datasheet PDF Dosyaları (Çoklu Yükleme Desteklenir)</div>
-                    <div class="upload-desc">Bir veya çok sayıda PDF datasheet sürükleyin veya seçin (Uzun dökümanlar taranır)</div>
-                    <div class="file-selected" id="ds-pdf-count"></div>
-                  </div>
-                  <button class="pick" type="button" id="ds-pdf-pick">PDF Seçin</button>
-                  <input type="file" id="ds-pdf-input" accept=".pdf" multiple hidden>
-                </div>
-
-                <!-- Hedef Parça Numarası (Opsiyonel) Input -->
-                <div class="target-pn-field" style="background:#ffffff; border:1px solid var(--gray-200); border-radius:10px; padding:12px 16px; margin:4px 0;">
-                  <label for="ds-target-pn" style="display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:600; color:var(--gray-700); margin-bottom:6px;">
-                    <span>Hedef Parça Numarası (Opsiyonel) / Target Part Number</span>
-                    <span style="font-size:11px; font-weight:400; color:var(--gray-500);">Hızlı kod çözücü veya tekil parça eşleme için</span>
-                  </label>
-                  <input type="text" id="ds-target-pn" name="part_number" class="pn-input" placeholder="Örn: RC0805FR-0710KL, CL21B104KBCNNNC..." style="width:100%; padding:9px 12px; border:1px solid var(--gray-300); border-radius:6px; font-size:13px;">
-                </div>
-
-                <!-- Selected PDF Items List with Part Number Inputs -->
-                <div class="pdf-items-list" id="ds-pdf-list" style="display:none;"></div>
-
-                <!-- 2. Malzeme Tipleri Rules File Dropzone -->
-                <div class="upload" id="ds-rules-zone">
-                  <div class="file-icon">XLSX</div>
-                  <div class="upload-copy">
-                    <div class="upload-title" style="display:flex;align-items:center;gap:8px;">
-                      <span>Malzeme Tipleri (Kurallar) Dosyası</span>
-                      <span class="pill pill-uygun" style="font-size:10px;font-weight:600;padding:2px 8px;">(Opsiyonel · Varsayılan Kural Seti Yüklü)</span>
-                    </div>
-                    <div class="upload-desc">Boş bırakırsanız sistemdeki DEKA ERP kuralları (data/rules.xlsx) otomatik kullanılır. Yalnızca özel bir Malzeme_Tipleri.xlsx dosyanız varsa seçin.</div>
-                    <div class="file-selected" id="ds-rules-name"></div>
-                  </div>
-                  <div style="display:flex;align-items:center;gap:6px;">
-                    <button class="pick" type="button" id="ds-rules-pick">Excel Seçin</button>
-                    <button type="button" id="ds-rules-clear" class="btn-remove-pdf" style="display:none;font-size:16px;cursor:pointer;" title="Kaldır ve varsayılan kural setini kullan">✕</button>
-                  </div>
-                  <input type="file" id="ds-rules-input" accept=".xlsx" hidden>
-                </div>
-
-              </div>
-
-              <div class="options">
-                <span class="check-label">
-                  <img src="/static/deka-bird.png" alt="DEKA" style="height:16px;width:auto">
-                  <span>Otomatik malzeme tipi ve SORTNO sözlük eşleştirmesi</span>
-                </span>
-                <span class="hint">PDF & Excel · En fazla 20 MB / dosya</span>
-              </div>
-
-              <div class="actions">
-                <button class="primary" id="ds-submit-button" type="submit">
-                  <span>Datasheetleri Analiz Et ve Eşle</span>
-                  <span aria-hidden="true">→</span>
-                </button>
-                <span class="secure">Tamamen yerel işlem yapılır, dış API kullanılmadı.</span>
-              </div>
-            </form>
-          </div>
-        </article>
-
-        <!-- Guide Card -->
-        <article class="card">
-          <div class="card-head">
-            <div style="display:flex;align-items:center;gap:9px">
-              <img src="/static/deka-bird.png" alt="DEKA" style="height:20px;width:auto">
-              <div>
-                <div class="card-title">Nasıl Çalışır?</div>
-                <div class="card-subtitle">Datasheetten ERP'ye otomatik eşleme adımları</div>
-              </div>
+              <div class="card-title">Kayıtlı Komponent Hafızası & Kütüphane (SQLite)</div>
+              <div class="card-subtitle">Onaylı 'Golden Record' kayıtları ve otomatik önbelleğe alınmış bileşen özellikleri</div>
             </div>
           </div>
-          <div class="card-body">
-            <div class="how">
-              <div class="how-row">
-                <div class="num">1</div>
-                <div>
-                  <div class="how-title">Akıllı PDF Okuma (Uzun Dosyalar Desteklenir)</div>
-                  <div class="how-desc">50-100 sayfalık kataloglarda bile sipariş tabloları, elektriksel özellikler ve kılıf sayfaları filtrelenerek taranır.</div>
-                </div>
-              </div>
-              <div class="how-row">
-                <div class="num">2</div>
-                <div>
-                  <div class="how-title">Otomatik Malzeme Tipi Tespiti</div>
-                  <div class="how-desc">Part Number ve datasheet teknik terimlerinden malzemenin tipi (CAP, RES, DIO, FET, ICR, MCU vb.) otomatik tespit edilir.</div>
-                </div>
-              </div>
-              <div class="how-row">
-                <div class="num">3</div>
-                <div>
-                  <div class="how-title">Sözlük ve SORTNO Eşleşmesi</div>
-                  <div class="how-desc">Yüklediğiniz kurallar dosyasındaki 67 malzeme tipi ve 52.000+ satırlık sözlükten değer kodları ve SORTNO sıralaması eşleştirilir.</div>
-                </div>
-              </div>
-              <div class="how-row">
-                <div class="num">4</div>
-                <div>
-                  <div class="how-title">ERP Açıklaması ve Malzeme Kodu Üretimi</div>
-                  <div class="how-desc">Tek tıkla kopyalanabilir ERP Açıklaması ve ERP Kodu üretilir; tüm analiz tek bir Excel tablosu olarak indirilebilir.</div>
-                </div>
-              </div>
-            </div>
-            <div class="notice">
-              Part Number alanına yazdığınız kod dosya adından otomatik gelir; isterseniz üzerinde değişiklik yapabilirsiniz.
-            </div>
+          <button type="button" class="btn-remove-pdf" id="btn-close-library" style="font-size:18px;" title="Kapat" aria-label="Kütüphaneyi kapat">✕</button>
+        </div>
+        <div class="card-body">
+          <div style="display:flex; gap:10px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">
+            <input type="text" id="lib-search-input" placeholder="Parça numarası, üretici veya ERP kodu ara..." style="flex:1; min-width:220px; padding:8px 12px; border:1px solid var(--gray-300); border-radius:6px; font-size:13px;">
+            <select id="lib-mat-filter" aria-label="Malzeme tipi filtresi" style="padding:8px 10px; border:1px solid var(--gray-300); border-radius:6px; font-size:12px; background:#ffffff; color:var(--gray-700);">
+              <option value="">Tüm Tipler</option>
+              <option value="RES">RES · Direnç</option>
+              <option value="CAP">CAP · Kapasitör</option>
+              <option value="IND">IND · İndüktör</option>
+              <option value="FER">FER · Ferrit Boncuk</option>
+              <option value="POT">POT · Potansiyometre</option>
+              <option value="TER">TER · Termistör</option>
+              <option value="VAR">VAR · Varistör</option>
+              <option value="FUS">FUS · Sigorta</option>
+              <option value="CRY">CRY · Kristal</option>
+              <option value="LDR">LDR · Foto Direnç</option>
+              <option value="DIO">DIO · Diyot</option>
+              <option value="FET">FET · MOSFET</option>
+              <option value="TRA">TRA · Transistör</option>
+              <option value="TRI">TRI · Triyak</option>
+              <option value="SCR">SCR · Tristör</option>
+              <option value="LED">LED · LED</option>
+              <option value="OPT">OPT · Optokuplör</option>
+              <option value="AMP">AMP · Op-Amp</option>
+              <option value="ICR">ICR · Regülatör</option>
+              <option value="ICS">ICS · SMPS Güç IC</option>
+              <option value="ICC">ICC · Haberleşme/Sensör IC</option>
+              <option value="MCU">MCU · Mikrodenetleyici</option>
+              <option value="ICL">ICL · Lojik IC</option>
+              <option value="ICM">ICM · Bellek IC</option>
+              <option value="ICD">ICD · Sürücü IC</option>
+              <option value="ICB">ICB · Batarya Yönetimi IC</option>
+              <option value="FLT">FLT · Filtre</option>
+              <option value="TRF">TRF · Trafo / Choke</option>
+              <option value="CON">CON · Konnektör</option>
+              <option value="REL">REL · Röle</option>
+              <option value="SWT">SWT · Anahtar</option>
+              <option value="BUZ">BUZ · Buzzer</option>
+              <option value="DSP">DSP · Ekran</option>
+              <option value="ANT">ANT · Anten</option>
+              <option value="BAH">BAH · Pil Yuvası</option>
+              <option value="ADP">ADP · Adaptör</option>
+              <option value="MIC">MIC · Mikrofon</option>
+              <option value="SPK">SPK · Hoparlör</option>
+              <option value="ENC">ENC · Enkoder</option>
+            </select>
+            <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:var(--gray-700); cursor:pointer;">
+              <input type="checkbox" id="lib-verified-only">
+              <span>Yalnızca Onaylı (Golden Records)</span>
+            </label>
+            <button type="button" class="btn-sample-chip" id="lib-refresh-btn">Yenile ↻</button>
           </div>
-        </article>
-
+          <div id="lib-count-info" style="font-size:11px; color:var(--gray-500); margin-bottom:8px; display:none;"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Parça No (MPN)</th>
+                  <th>Tip</th>
+                  <th style="white-space:nowrap;">Önerilen ERP Kodu</th>
+                  <th>ERP Açıklaması</th>
+                  <th>Kaynak</th>
+                  <th style="white-space:nowrap;">Durum</th>
+                  <th style="white-space:nowrap;">Son Güncelleme</th>
+                  <th style="text-align:right;white-space:nowrap;">İşlemler</th>
+                </tr>
+              </thead>
+              <tbody id="lib-table-body">
+                <tr><td colspan="8" class="empty">Yükleniyor...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- Results Card (Datasheet ERP Mapping) -->
@@ -1526,7 +2056,7 @@
         <div class="result-head">
           <div>
             <h2 id="ds-results-title">Datasheet ERP Eşleme Sonuçları</h2>
-            <div class="card-subtitle" id="ds-result-summary">Tüm teknik özellikler sözlük kurallarıyla eşleştirildi · dış API kullanılmadı</div>
+            <div class="card-subtitle" id="ds-result-summary">DEKA ERP sözlük kuralları (SORTNO) ile eşleştirilmiş bileşen sonuçları</div>
           </div>
           <div class="buttons">
             <button class="secondary" id="ds-new-run" type="button">Yeni Analiz Yap</button>
@@ -1534,12 +2064,14 @@
           </div>
         </div>
 
+        <div class="batch-summary-strip" id="ds-batch-summary" style="display:none;"></div>
+
         <div class="datasheet-cards" id="ds-cards-container">
           <!-- Component Cards will be rendered dynamically here -->
         </div>
 
         <div class="foot">
-          Her bileşen için oluşturulan ERP Açıklaması, kurallardaki SORTNO sırasına göre dizilmiştir.
+          Her bileşen için oluşturulan ERP Açıklaması, DEKA kurallarındaki SORTNO sırasına göre dizilmiştir.
         </div>
       </section>
 
@@ -1554,20 +2086,31 @@
     // TAB SWITCHING LOGIC
     // ═══════════════════════════════════════════════════════════
     function switchTab(tabId) {
-      document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.nav-tab').forEach(b => {
+        b.classList.remove('active');
+        b.setAttribute('aria-selected', 'false');
+      });
       document.querySelectorAll('.tab-view').forEach(v => v.classList.remove('active'));
 
+      const modeText = document.querySelector('#topbar-mode-text');
       if (tabId === 'datasheet') {
-        document.querySelector('#tab-btn-datasheet').classList.add('active');
+        const btn = document.querySelector('#tab-btn-datasheet');
+        btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
         document.querySelector('#view-datasheet').classList.add('active');
+        if (modeText) modeText.textContent = '4-Katmanlı Hibrit Motor';
+        refreshSystemStatus();
       } else {
-        document.querySelector('#tab-btn-bom').classList.add('active');
+        const btn = document.querySelector('#tab-btn-bom');
+        btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
         document.querySelector('#view-bom').classList.add('active');
+        if (modeText) modeText.textContent = 'Çevrimdışı Sistem';
       }
     }
 
     // ═══════════════════════════════════════════════════════════
-    // TOAST NOTIFICATIONS
+    // TOAST & SAFE UTILITY HELPERS
     // ═══════════════════════════════════════════════════════════
     const toast = document.querySelector('#toast');
     let toastTimer;
@@ -1588,6 +2131,84 @@
         '"': '&quot;',
         "'": '&#39;'
       }[char]));
+    }
+
+    function safeHttpUrl(rawUrl) {
+      if (!rawUrl) return null;
+      try {
+        const parsed = new URL(String(rawUrl).trim());
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          return parsed.href;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    async function parseJsonSafe(resp) {
+      const text = await resp.text();
+      if (!text) return {};
+      try {
+        return JSON.parse(text);
+      } catch (e) {
+        if (!resp.ok) {
+          throw new Error(`Sunucu hatası (HTTP ${resp.status}). Lütfen tekrar deneyin.`);
+        }
+        throw new Error('Sunucudan geçersiz yanıt alındı.');
+      }
+    }
+
+    async function copyToClipboard(text) {
+      if (!text) return false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (e) {}
+      }
+      // HTTP / LAN fallback using hidden textarea
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function triggerExcelDownload(url, fallbackFilename) {
+      if (!url || url === '#') {
+        showToast('İndirilecek rapor bulunamadı.', true);
+        return;
+      }
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+          const errData = await parseJsonSafe(resp).catch(() => ({}));
+          throw new Error(errData.detail || 'Rapor süresi dolmuş veya bulunamadı. Lütfen analizi tekrar çalıştırın.');
+        }
+        const blob = await resp.blob();
+        const disp = resp.headers.get('content-disposition') || '';
+        const fnMatch = disp.match(/filename\*?=(?:UTF-8''|")?([^";\n]+)/i);
+        const filename = fnMatch ? decodeURIComponent(fnMatch[1].replace(/"/g, '')) : fallbackFilename;
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      } catch (err) {
+        showToast(err.message || 'Excel raporu indirilemedi.', true);
+      }
     }
 
     // ═══════════════════════════════════════════════════════════
@@ -1875,9 +2496,10 @@
     let dsSelected = {
       pdfs: [],         // Array of File objects
       pnMap: {},        // filename -> user entered part number
-      matMap: {},       // filename -> user selected material type (AUTO, RES, CAP, DIO, IND, IC)
+      matMap: {},       // filename -> user selected material type
       rulesFile: null,  // File object
     };
+    let isAnalyzing = false;
 
     const dsPdfZone = document.querySelector('#ds-pdf-zone');
     const dsPdfInput = document.querySelector('#ds-pdf-input');
@@ -1889,9 +2511,42 @@
     const dsRulesInput = document.querySelector('#ds-rules-input');
     const dsRulesPick = document.querySelector('#ds-rules-pick');
     const dsRulesName = document.querySelector('#ds-rules-name');
+    const dsRulesClear = document.querySelector('#ds-rules-clear');
+    const dsRulesPill = document.querySelector('#ds-rules-pill');
 
     const dsForm = document.querySelector('#datasheet-form');
     const dsSubmitBtn = document.querySelector('#ds-submit-button');
+    const btnMpnClear = document.querySelector('#btn-mpn-clear');
+    const dsMpnInput = document.querySelector('#ds-mpn-input');
+
+    function setAnalyzingState(active, mode = 'mpn') {
+      isAnalyzing = active;
+      if (dsSubmitBtn) {
+        dsSubmitBtn.disabled = active;
+        dsSubmitBtn.innerHTML = active
+          ? (mode === 'pdf'
+              ? '<span class="spinner"></span><span>Datasheetler okunuyor ve eşleştiriliyor...</span>'
+              : '<span class="spinner"></span><span>Çözümleniyor...</span>')
+          : '<span>Çözümle ve ERP Eşle</span><span aria-hidden="true">→</span>';
+      }
+      document.querySelectorAll('.btn-lib-analyze').forEach(btn => {
+        btn.disabled = active;
+      });
+    }
+
+    function showAnalysisSummaryToast(data, sourceLabel = '4 katmanlı motor') {
+      const list = Array.isArray(data.analyses) ? data.analyses : [];
+      const total = list.length || data.count || 0;
+      const complete = list.filter(a => a && a.erp_complete).length;
+      const incomplete = total - complete;
+      if (!total) {
+        showToast('Sonuç üretilemedi.', true);
+      } else if (incomplete) {
+        showToast(`${total} kaydın ${incomplete} tanesinde ERP için eksik bilgi veya hata var. Durum bilgisini kontrol edin.`, true);
+      } else {
+        showToast(`${sourceLabel} ile ${complete} ERP kodu oluşturuldu. Onay durumlarını kontrol edin.`);
+      }
+    }
 
     // PDF Pick click
     dsPdfPick.addEventListener('click', (e) => {
@@ -1902,6 +2557,7 @@
 
     dsPdfInput.addEventListener('change', () => {
       handlePdfFiles(Array.from(dsPdfInput.files || []));
+      dsPdfInput.value = '';
     });
 
     // PDF Drag & Drop
@@ -1925,14 +2581,20 @@
     function handlePdfFiles(files) {
       for (const f of files) {
         if (!f.name.toLowerCase().endsWith('.pdf')) continue;
+        if (f.size === 0) {
+          showToast(`'${f.name}' boş dosya (0 bayt).`, true);
+          continue;
+        }
         if (f.size > 20 * 1024 * 1024) {
           showToast(`'${f.name}' 20 MB sınırını aşıyor.`, true);
           continue;
         }
-        // Avoid duplicate by filename
+        if (dsSelected.pdfs.length >= 25) {
+          showToast('Tek seferde en fazla 25 PDF datasheet yükleyebilirsiniz.', true);
+          break;
+        }
         if (!dsSelected.pdfs.some(existing => existing.name === f.name)) {
           dsSelected.pdfs.push(f);
-          // Guess part number from stem: e.g. CL21B104KBCNNNC.pdf -> CL21B104KBCNNNC
           const stem = f.name.replace(/\.pdf$/i, '').trim();
           dsSelected.pnMap[f.name] = stem;
           dsSelected.matMap[f.name] = 'AUTO';
@@ -1968,7 +2630,7 @@
         const pnVal = dsSelected.pnMap[f.name] || '';
         const matVal = dsSelected.matMap[f.name] || 'AUTO';
         const sizeMb = (f.size / (1024 * 1024)).toFixed(2);
-        const isCat = isCatalogName(f.name) || isCatalogName(pnVal);
+        const isCat = isCatalogName(pnVal || f.name);
         return `
           <div class="pdf-item ${isCat ? 'is-catalog' : ''}" style="flex-wrap: wrap;">
             <div class="pdf-item-info">
@@ -1976,7 +2638,7 @@
               <span class="pdf-filename" title="${escapeHtml(f.name)}">${escapeHtml(f.name)} (${sizeMb} MB)</span>
             </div>
             <div class="pn-input-wrap">
-              <span class="pn-label">Hedef Parça Numarası (Opsiyonel):</span>
+              <span class="pn-label">MPN:</span>
               <input type="text" class="pn-input" data-filename="${escapeHtml(f.name)}" value="${escapeHtml(pnVal)}" placeholder="Örn: RC0805JR-07300RL">
             </div>
             <div class="mat-input-wrap">
@@ -1993,6 +2655,7 @@
                   <option value="VAR" ${matVal === 'VAR' ? 'selected' : ''}>Varistör (VAR)</option>
                   <option value="FUS" ${matVal === 'FUS' ? 'selected' : ''}>Sigorta (FUS)</option>
                   <option value="CRY" ${matVal === 'CRY' ? 'selected' : ''}>Kristal / Osilatör (CRY)</option>
+                  <option value="LDR" ${matVal === 'LDR' ? 'selected' : ''}>Foto Direnç (LDR)</option>
                   <option value="FLT" ${matVal === 'FLT' ? 'selected' : ''}>Filtre (FLT)</option>
                 </optgroup>
                 <optgroup label="── Yarı İletkenler & Aktifler ──">
@@ -2027,23 +2690,22 @@
                   <option value="DSP" ${matVal === 'DSP' ? 'selected' : ''}>Ekran / Display (DSP)</option>
                   <option value="ENC" ${matVal === 'ENC' ? 'selected' : ''}>Enkoder (ENC)</option>
                   <option value="ANT" ${matVal === 'ANT' ? 'selected' : ''}>Anten (ANT)</option>
+                  <option value="ADP" ${matVal === 'ADP' ? 'selected' : ''}>Güç Adaptörü (ADP)</option>
+                  <option value="BAH" ${matVal === 'BAH' ? 'selected' : ''}>Pil Yuvası (BAH)</option>
                   <option value="CBL" ${matVal === 'CBL' ? 'selected' : ''}>Kablo (CBL)</option>
                   <option value="PCB" ${matVal === 'PCB' ? 'selected' : ''}>Baskı Devre Kartı (PCB)</option>
                 </optgroup>
               </select>
             </div>
-            <button type="button" class="btn-remove-pdf" data-filename="${escapeHtml(f.name)}" title="Kaldır">✕</button>
-            ${isCat ? `
-              <div class="catalog-hint">
-                <span class="pill pill-uyari" style="font-size:10px; padding:2px 8px;">⚠️ Katalog / Seri Dokümanı</span>
-                <span>Bu dosya genel ürün serisidir. Kesin kılıf, direnç ve tolerans eşlemesi için tam parça kodunu (örn: <code>RC0805JR-07300RL</code>) giriniz.</span>
-              </div>
-            ` : ''}
+            <button type="button" class="btn-remove-pdf" data-filename="${escapeHtml(f.name)}" title="Kaldır" aria-label="Dosyayı kaldır">✕</button>
+            <div class="catalog-hint" style="display:${isCat ? 'flex' : 'none'};">
+              <span class="pill pill-uyari" style="font-size:10px; padding:2px 8px;">⚠️ Katalog / Seri Dokümanı</span>
+              <span>Genel ürün serisi. Kesin kılıf ve değer eşlemesi için tam parça kodunu (örn: <code>RC0805JR-07300RL</code>) girin.</span>
+            </div>
           </div>
         `;
       }).join('');
 
-      // Attach event listener for PN inputs
       dsPdfList.querySelectorAll('.pn-input').forEach(input => {
         input.addEventListener('input', e => {
           const fn = e.target.dataset.filename;
@@ -2051,18 +2713,12 @@
           dsSelected.pnMap[fn] = val;
           const itemDiv = input.closest('.pdf-item');
           const hint = itemDiv.querySelector('.catalog-hint');
-          const isCat = isCatalogName(fn) && isCatalogName(val);
-          if (isCat) {
-            itemDiv.classList.add('is-catalog');
-            if (hint) hint.style.display = 'flex';
-          } else {
-            itemDiv.classList.remove('is-catalog');
-            if (hint) hint.style.display = 'none';
-          }
+          const isCat = isCatalogName(val || fn);
+          itemDiv.classList.toggle('is-catalog', isCat);
+          if (hint) hint.style.display = isCat ? 'flex' : 'none';
         });
       });
 
-      // Attach event listener for Material Type selects
       dsPdfList.querySelectorAll('.mat-select').forEach(sel => {
         sel.addEventListener('change', e => {
           const fn = e.target.dataset.filename;
@@ -2095,6 +2751,7 @@
 
     dsRulesInput.addEventListener('change', () => {
       handleRulesFile(dsRulesInput.files ? dsRulesInput.files[0] : null);
+      dsRulesInput.value = '';
     });
 
     for (const ev of ['dragenter', 'dragover']) {
@@ -2114,8 +2771,6 @@
       handleRulesFile(files[0]);
     });
 
-    const dsRulesClear = document.querySelector('#ds-rules-clear');
-
     function handleRulesFile(file) {
       if (!file) return;
       if (!file.name.toLowerCase().endsWith('.xlsx')) {
@@ -2129,6 +2784,10 @@
       dsSelected.rulesFile = file;
       dsRulesName.textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MB ✓`;
       if (dsRulesClear) dsRulesClear.style.display = 'inline-block';
+      if (dsRulesPill) {
+        dsRulesPill.textContent = `Özel: ${file.name}`;
+        dsRulesPill.className = 'pill pill-blue';
+      }
     }
 
     if (dsRulesClear) {
@@ -2138,19 +2797,93 @@
         dsRulesInput.value = '';
         dsRulesName.textContent = '';
         dsRulesClear.style.display = 'none';
-        showToast('Özel kural dosyası kaldırıldı. Sistemdeki varsayılan DEKA kuralları kullanılacak.');
+        if (dsRulesPill) {
+          dsRulesPill.textContent = 'Varsayılan DEKA Kuralları Yüklü';
+          dsRulesPill.className = 'pill pill-uygun';
+        }
+        showToast('Özel kural dosyası kaldırıldı. Varsayılan DEKA kuralları kullanılacak.');
       });
     }
 
-    // Submit Datasheet Analysis
-    dsForm.addEventListener('submit', async e => {
-      e.preventDefault();
-      if (!dsSelected.pdfs.length) {
-        showToast('Lütfen en az bir adet PDF datasheet yükleyin.', true);
+    async function runMpnOnlyAnalysis(overridePn = '') {
+      if (isAnalyzing) return;
+      const activePn = (overridePn || (dsMpnInput ? dsMpnInput.value.trim() : '')).trim();
+      if (!activePn) {
+        showToast('Lütfen çözümlenecek en az bir ürün kodu (MPN) girin.', true);
+        if (dsMpnInput) dsMpnInput.focus();
         return;
       }
 
-      // Re-sync pnMap and matMap directly from DOM elements to ensure latest user edits are captured
+      const body = new FormData();
+      body.append('part_number', activePn);
+      const forceEl = document.querySelector('#ds-force-refresh');
+      if (forceEl && forceEl.checked) {
+        body.append('force_refresh', 'true');
+      }
+      if (dsSelected.rulesFile) {
+        body.append('rules_file', dsSelected.rulesFile);
+      }
+
+      setAnalyzingState(true, 'mpn');
+      try {
+        const resp = await fetch('/api/datasheet-analyze', { method: 'POST', body });
+        const data = await parseJsonSafe(resp);
+        if (!resp.ok) {
+          throw new Error(data.detail || 'Bileşen analizi sırasında bir hata oluştu.');
+        }
+        renderDatasheetResults(data);
+        showAnalysisSummaryToast(data, '4 katmanlı motor');
+        refreshSystemStatus();
+      } catch (err) {
+        showToast(err.message || 'Sunucu hatası oluştu.', true);
+      } finally {
+        setAnalyzingState(false, 'mpn');
+      }
+    }
+
+    if (btnMpnClear && dsMpnInput) {
+      btnMpnClear.addEventListener('click', () => {
+        dsMpnInput.value = '';
+        dsSelected.pdfs = [];
+        dsSelected.pnMap = {};
+        dsSelected.matMap = {};
+        if (dsPdfInput) dsPdfInput.value = '';
+        renderPdfList();
+        dsMpnInput.focus();
+      });
+    }
+    if (dsMpnInput) {
+      dsMpnInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          if (dsSelected.pdfs.length) {
+            dsForm.requestSubmit();
+          } else {
+            runMpnOnlyAnalysis();
+          }
+        }
+      });
+    }
+
+    // Submit Datasheet Analysis (Supports MPN-Only & PDF Uploads)
+    dsForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      if (isAnalyzing) return;
+
+      const mpnInputVal = dsMpnInput ? dsMpnInput.value.trim() : '';
+
+      if (!dsSelected.pdfs.length && !mpnInputVal) {
+        showToast('Lütfen en az bir parça kodu (MPN) girin veya PDF datasheet yükleyin.', true);
+        return;
+      }
+
+      // Fast Path: Sadece Parça Numarası (MPN) ile Analiz (PDF Yüklemeden)
+      if (!dsSelected.pdfs.length && mpnInputVal) {
+        await runMpnOnlyAnalysis(mpnInputVal);
+        return;
+      }
+
+      // Standart PDF Datasheet Yükleme Yolu
       dsPdfList.querySelectorAll('.pn-input').forEach(input => {
         const fn = input.dataset.filename;
         if (fn) dsSelected.pnMap[fn] = input.value.trim();
@@ -2160,12 +2893,10 @@
         if (fn) dsSelected.matMap[fn] = sel.value;
       });
 
-      const targetPnElem = document.querySelector('#ds-target-pn');
-      const targetPn = targetPnElem ? targetPnElem.value.trim() : '';
-      if (targetPn && dsSelected.pdfs.length === 1) {
+      if (mpnInputVal && dsSelected.pdfs.length === 1) {
         const fn = dsSelected.pdfs[0].name;
         if (!dsSelected.pnMap[fn] || isCatalogName(dsSelected.pnMap[fn])) {
-          dsSelected.pnMap[fn] = targetPn;
+          dsSelected.pnMap[fn] = mpnInputVal;
         }
       }
 
@@ -2173,8 +2904,8 @@
       for (const pdf of dsSelected.pdfs) {
         body.append('datasheet_files', pdf);
       }
-      if (targetPn) {
-        body.append('part_number', targetPn);
+      if (mpnInputVal && dsSelected.pdfs.length === 1) {
+        body.append('part_number', mpnInputVal);
       }
       if (dsSelected.rulesFile) {
         body.append('rules_file', dsSelected.rulesFile);
@@ -2182,113 +2913,220 @@
       body.append('part_numbers_json', JSON.stringify(dsSelected.pnMap));
       body.append('material_types_json', JSON.stringify(dsSelected.matMap));
 
-      dsSubmitBtn.disabled = true;
-      dsSubmitBtn.innerHTML = '<span class="spinner"></span><span>Datasheetler okunuyor ve eşleştiriliyor...</span>';
-
+      setAnalyzingState(true, 'pdf');
       try {
         const resp = await fetch('/api/datasheet-analyze', { method: 'POST', body });
-        const data = await resp.json();
+        const data = await parseJsonSafe(resp);
         if (!resp.ok) {
           throw new Error(data.detail || 'Datasheet analizi sırasında bir hata oluştu.');
         }
         renderDatasheetResults(data);
-        showToast(`${data.count} datasheet başarıyla analiz edildi ve ERP kurallarıyla eşleştirildi.`);
+        showAnalysisSummaryToast(data, 'PDF analiz motoru');
+        refreshSystemStatus();
       } catch (err) {
         showToast(err.message || 'Sunucu hatası oluştu.', true);
       } finally {
-        dsSubmitBtn.disabled = false;
-        dsSubmitBtn.innerHTML = '<span>Datasheetleri Analiz Et ve Eşle</span><span aria-hidden="true">→</span>';
+        setAnalyzingState(false, 'pdf');
       }
     });
 
-    function renderDatasheetResults(data) {
-      const container = document.querySelector('#ds-cards-container');
-      const resultsSection = document.querySelector('#ds-results');
-      const downloadLink = document.querySelector('#ds-download-link');
-      const titleElem = document.querySelector('#ds-results-title');
+    const DEKA_MATERIAL_TYPES = [
+      'RES', 'CAP', 'IND', 'POT', 'FER', 'TER', 'VAR', 'FUS', 'CRY', 'LDR', 'FLT',
+      'DIO', 'FET', 'TRA', 'TRI', 'SCR', 'LED', 'OPT',
+      'ICR', 'ICS', 'MCU', 'AMP', 'ICL', 'ICM', 'ICC', 'ICD', 'ICB',
+      'CON', 'TRM', 'SWT', 'REL', 'BUZ', 'SPK', 'MIC', 'TRF', 'DSP', 'ENC',
+      'ANT', 'ADP', 'BAH', 'CBL', 'PCB'
+    ];
 
-      titleElem.textContent = `Datasheet ERP Eşleme Sonuçları (${data.count} Parça)`;
-      downloadLink.href = data.download_url;
+    const DEKA_MATERIAL_LABELS = {
+      RES: 'Direnç', CAP: 'Kapasitör', IND: 'İndüktör', POT: 'Potansiyometre',
+      FER: 'Ferrit Boncuk', TER: 'Termistör', VAR: 'Varistör', FUS: 'Sigorta',
+      CRY: 'Kristal', LDR: 'Foto Direnç', FLT: 'Filtre',
+      DIO: 'Diyot', FET: 'MOSFET / FET', TRA: 'Transistör', TRI: 'Triyak',
+      SCR: 'Tristör', LED: 'LED', OPT: 'Optokuplör',
+      ICR: 'Voltaj Regülatörü', ICS: 'SMPS Güç IC', MCU: 'Mikrodenetleyici',
+      AMP: 'Op-Amp / Amplifikatör', ICL: 'Lojik IC', ICM: 'Bellek IC',
+      ICC: 'Haberleşme / Sensör IC', ICD: 'Sürücü IC', ICB: 'Batarya Yönetimi IC',
+      CON: 'Konnektör', TRM: 'Terminal / Klemens', SWT: 'Anahtar / Switch',
+      REL: 'Röle', BUZ: 'Buzzer', SPK: 'Hoparlör', MIC: 'Mikrofon',
+      TRF: 'Trafo / Choke', DSP: 'Ekran / Display', ENC: 'Enkoder',
+      ANT: 'Anten', ADP: 'Adaptör', BAH: 'Pil Yuvası', CBL: 'Kablo', PCB: 'Baskı Devre Kartı'
+    };
 
-      container.innerHTML = data.analyses.map((item, idx) => {
-        const propsRows = item.properties.map(p => {
-          let statusBadge = 'pill-gray';
-          if (p.status === 'TAM EŞLEŞTİ') statusBadge = 'pill-uygun';
-          else if (p.status === 'YAKIN EŞLEŞTİ') statusBadge = 'pill-uyari';
-          else if (p.status === 'SÖZLÜKTE YOK') statusBadge = 'pill-uyari';
-          else if (p.status === 'UYGULANMAZ (N/A)') statusBadge = 'pill-gray';
+    const SOURCE_DISPLAY_LABELS = {
+      verified_human: 'Mühendis Onaylı',
+      jlcpcb_api: 'JLCPCB API',
+      digikey_api: 'DigiKey API',
+      mouser_api: 'Mouser API',
+      public_web_search: 'Web Katalog',
+      cloud_llm_gemini: 'Bulut AI (Gemini)',
+      cloud_llm_openai: 'Bulut AI (OpenAI)',
+      local_ollama: 'Yerel Ollama AI',
+      mpn_decoder: 'MPN Çözücü',
+      pdf_analysis: 'PDF Analizi',
+      memory: 'Hafıza',
+    };
+
+    const INTERNAL_SPEC_KEYS = new Set(['is_catalog', 'serial_counter', 'material_type', 'datasheet_url']);
+
+    function renderPropertyRows(properties) {
+      if (!Array.isArray(properties) || !properties.length) {
+        return '<tr><td colspan="6" class="empty">Özellik bulunamadı.</td></tr>';
+      }
+      return properties.map(p => {
+        let statusBadge = 'pill-gray';
+        if (p.status === 'TAM EŞLEŞTİ') statusBadge = 'pill-uygun';
+        else if (p.status === 'YAKIN EŞLEŞTİ') statusBadge = 'pill-near';
+        else if (p.status === 'SÖZLÜKTE YOK') statusBadge = 'pill-uyari';
+        else if (p.status === 'BULUNAMADI') statusBadge = 'pill-hata';
+        else if (p.status && p.status.includes('ERP SAYAÇ')) statusBadge = 'pill-blue';
+        else if (p.status === 'UYGULANMAZ (N/A)') statusBadge = 'pill-gray';
+
+        const attrDisplay = String(p.attribute_name || '').trim() === 'Q'
+          ? 'Q (Üretici / Müşteri)'
+          : p.attribute_name;
+
+        return `
+          <tr>
+            <td><b>${escapeHtml(attrDisplay)}</b></td>
+            <td style="color:var(--gray-500)">${escapeHtml(p.sort_no ?? '—')}</td>
+            <td>${escapeHtml(p.extracted_value || '—')}</td>
+            <td><b>${escapeHtml(p.matched_erp_value || '—')}</b></td>
+            <td><code>${escapeHtml(p.erp_code || '—')}</code></td>
+            <td><span class="pill ${statusBadge}">${escapeHtml(p.status)}</span></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    let lastDsAnalyses = [];
+    let currentBatchFilter = 'ALL';
+    let currentBatchQuery = '';
+    let expandedBatchIdx = null;
+
+    function getMethodBadgeHtml(item, compact = false) {
+      if (item.analysis_method === 'memory_cache') {
+        if (item.is_verified) {
+          return compact
+            ? '<span class="pill pill-golden-record">⭐ Onaylı</span>'
+            : '<span class="pill pill-golden-record" title="Katman 1: Kalıcı Hafızada Doğrulanmış Onaylı Kayıt">⭐ Katman 1 · Onaylı Kayıt (Golden Record)</span>';
+        }
+        return compact
+          ? '<span class="pill pill-memory-cache">💾 Hafıza</span>'
+          : '<span class="pill pill-memory-cache" title="Katman 1: Kalıcı Hafıza Önbelleği">💾 Katman 1 · Hafızadan</span>';
+      }
+      if (item.analysis_method === 'fast_path') {
+        return compact
+          ? '<span class="pill pill-method-fast">⚡ Kural</span>'
+          : '<span class="pill pill-method-fast" title="Katman 2: Deterministik Üretici MPN Kod Çözücü">⚡ Katman 2 · Kural Motoru</span>';
+      }
+      if (item.analysis_method === 'distributor_api') {
+        const srcMap = {
+          digikey_api: 'DigiKey API',
+          mouser_api: 'Mouser API',
+          jlcpcb_api: 'JLCPCB/LCSC API',
+          public_web_search: 'Web Kataloğu',
+          public_distributor_web: 'Web Kataloğu',
+        };
+        const srcLabel = srcMap[item.resolution_source] || 'Distribütör API';
+        return compact
+          ? `<span class="pill pill-distributor">🌐 ${escapeHtml(srcLabel.replace(' API', ''))}</span>`
+          : `<span class="pill pill-distributor" title="Distribütör API / Katalog Parametreleri">🌐 ${escapeHtml(srcLabel)}</span>`;
+      }
+      if (item.analysis_method === 'hybrid_vision') {
+        return compact
+          ? '<span class="pill pill-method-vision">👁️ Vision AI</span>'
+          : '<span class="pill pill-method-vision" title="Katman 4: Vision Multimodal AI Görsel Tablo Analizi">👁️ Katman 4 · Vision AI</span>';
+      }
+      if (item.analysis_method === 'hybrid_llm') {
+        return compact
+          ? '<span class="pill pill-method-vision">🧠 AI</span>'
+          : '<span class="pill pill-method-vision" style="background:#e0e7ff; color:#3730a3; border-color:#c7d2fe;" title="Katman 4: Yapay Zeka Parametre Çözümleme ve Hakemlik">🧠 Katman 4 · Hibrit AI</span>';
+      }
+      if (!item.material_type || item.material_type === 'BİLİNMİYOR') {
+        return '<span class="pill pill-hata">⚠️ Bulunamadı</span>';
+      }
+      return compact
+        ? '<span class="pill pill-method-text">📋 Metin</span>'
+        : '<span class="pill pill-method-text" title="Deterministik Kural ve Metin Motoru">📋 Metin Motoru</span>';
+    }
+
+    function buildComponentCardHtml(item, idx, nested = false) {
+      const propsRows = renderPropertyRows(item.properties);
+      const copyIdDesc = `copy-desc-${idx}`;
+      const copyIdRich = `copy-rich-${idx}`;
+      const copyIdCode = `copy-code-${idx}`;
+      const methodBadge = getMethodBadgeHtml(item, false);
+
+      const confRaw = Number(item.confidence ?? 0);
+      const confPct = Math.round((Number.isFinite(confRaw) ? confRaw : 0) * 100);
+      const confClass = confPct >= 85 ? 'pill-uygun' : (confPct >= 60 ? 'pill-uyari' : 'pill-hata');
+
+      const currentMat = item.material_type || '';
+      const isUnknownMat = !currentMat || currentMat === 'BİLİNMİYOR';
+
+      // LLM Status Pill & Accurate Explanatory Banner (NEVER claim "Kural Motoru Yeterli" when unknown!)
+      let llmStatusPill = '';
+      let llmBanner = '';
+      if (item.is_catalog || item.error) {
+        llmBanner = '';
+      } else if (isUnknownMat) {
+        if (item.llm_status === 'timeout') {
+          llmStatusPill = '<span class="llm-pill llm-pill-timeout">⏱️ Zaman Aşımı</span>';
+          llmBanner = '<div class="llm-banner llm-banner-timeout"><span>⚠️</span><span><b>Çözümlenemedi (Zaman Aşımı):</b> Parça kodu distribütör kataloglarında bulunamadı ve AI sorgusu zaman aşımına uğradı.</span></div>';
+        } else if (item.llm_status === 'unrecognized') {
+          llmStatusPill = '<span class="llm-pill llm-pill-standby">🔍 AI Tanıyamadı</span>';
+          llmBanner = '<div class="llm-banner llm-banner-offline"><span>ℹ️</span><span><b>Standart Katalogda &amp; AI Hafızasında Bulunamadı:</b> Bu kod müşteri/OEM iç kodu veya elektronik dışı bir parça olabilir. PDF datasheet yükleyebilir veya aşağıdan elle tanımlayıp Golden Record olarak kaydedebilirsiniz.</span></div>';
+        } else if (item.llm_status === 'error') {
+          llmStatusPill = '<span class="llm-pill llm-pill-error">🔴 LLM Hatası</span>';
+          llmBanner = '<div class="llm-banner llm-banner-error"><span>⚠️</span><span><b>Çözümlenemedi:</b> Parça kodu kataloglarda bulunamadı ve yapay zeka servisinden geçerli yanıt alınamadı.</span></div>';
+        } else {
+          llmStatusPill = '<span class="llm-pill llm-pill-offline">🟡 Çözümlenemedi (AI Kapalı)</span>';
+          llmBanner = '<div class="llm-banner llm-banner-offline"><span>⚠️</span><span><b>Katalogda Bulunamadı:</b> Yerel hafıza, kural motoru ve distribütör API\'lerinde kayıt bulunamadı; yedek AI servisi (Bulut AI / Ollama) aktif olmadığı için ileri çözümleme yapılamadı.</span></div>';
+        }
+      } else if (item.llm_status === 'active') {
+        llmStatusPill = '<span class="llm-pill llm-pill-active">🟢 LLM kullanıldı</span>';
+        llmBanner = '<div class="llm-banner llm-banner-active">Modelin önerdiği değerleri üretici belgesiyle kontrol edin.</div>';
+      } else if (item.llm_status === 'standby') {
+        llmStatusPill = '<span class="llm-pill llm-pill-standby">🔵 LLM kullanılmadı</span>';
+      } else if (item.llm_status === 'timeout') {
+        llmStatusPill = '<span class="llm-pill llm-pill-timeout">⏱️ Zaman Aşımı</span>';
+        llmBanner = '<div class="llm-banner llm-banner-timeout"><span>⚠️</span><span><b>LLM Zaman Aşımı:</b> Model yanıt süresi limiti aştığı için güvenli mod olarak deterministik motor çıktıları esas alınmıştır.</span></div>';
+      } else if (item.llm_status === 'error') {
+        llmStatusPill = '<span class="llm-pill llm-pill-error">🔴 LLM Hatası</span>';
+        llmBanner = '<div class="llm-banner llm-banner-error"><span>⚠️</span><span><b>LLM Çağrı Hatası:</b> Yapay zeka servisinden geçerli yanıt alınamadı; analiz deterministik kurallarla tamamlandı.</span></div>';
+      } else {
+        llmStatusPill = '<span class="llm-pill llm-pill-offline">🟡 Ollama Kapalı (Deterministik Mod)</span>';
+        llmBanner = '<div class="llm-banner llm-banner-offline"><span>ℹ️</span><span><b>Deterministik Mod:</b> Yapay zeka servisi kapalı veya yapılandırılmadığı için analiz kural motoru ve distribütör verileri ile tamamlanmıştır.</span></div>';
+      }
+
+      let traceHtml = '';
+      if (item.llm_trace && item.llm_trace.length > 0) {
+        const traceRows = item.llm_trace.map(t => {
+          let badgeClass = 'source-regex';
+          const s = String(t.source || '').toLowerCase();
+          if (s.includes('llm') || s.includes('vision')) badgeClass = 'source-llm';
+          if (s.includes('confirmed') || s.includes('memory') || s.includes('distributor')) badgeClass = 'source-confirmed';
+          if (s.includes('conflict') || s.includes('fallback')) badgeClass = 'source-fallback';
 
           return `
             <tr>
-              <td><b>${escapeHtml(p.attribute_name)}</b></td>
-              <td style="color:var(--gray-500)">${escapeHtml(p.sort_no)}</td>
-              <td>${escapeHtml(p.extracted_value || '—')}</td>
-              <td><b>${escapeHtml(p.matched_erp_value || '—')}</b></td>
-              <td><code>${escapeHtml(p.erp_code || '—')}</code></td>
-              <td><span class="pill ${statusBadge}">${escapeHtml(p.status)}</span></td>
+              <td><b>${escapeHtml(t.attribute || '—')}</b></td>
+              <td><code>${escapeHtml(t.regex_val !== null && t.regex_val !== undefined ? String(t.regex_val) : '—')}</code></td>
+              <td><code>${escapeHtml(t.llm_val !== null && t.llm_val !== undefined ? String(t.llm_val) : '—')}</code></td>
+              <td><b>${escapeHtml(t.final_val !== null && t.final_val !== undefined ? String(t.final_val) : '—')}</b></td>
+              <td><span class="llm-source-badge ${badgeClass}">${escapeHtml(t.source || '—')}</span></td>
+              <td>${escapeHtml(t.reason || '—')}</td>
             </tr>
           `;
         }).join('');
 
-        const copyIdDesc = `copy-desc-${idx}`;
-        const copyIdRich = `copy-rich-${idx}`;
-        const copyIdCode = `copy-code-${idx}`;
-
-        let methodBadge = '';
-        if (item.analysis_method === 'fast_path') {
-          methodBadge = '<span class="pill pill-method-fast" title="Algoritmik Üretici Parça Numarası Kod Çözücü">⚡ Hızlı Kod Çözücü</span>';
-        } else if (item.analysis_method === 'hybrid_vision') {
-          methodBadge = '<span class="pill pill-method-vision" title="Vision Multimodal AI ile Görsel Tablo/Diyagram Analizi">👁️ Vision AI Destekli</span>';
-        } else if (item.analysis_method === 'hybrid_llm') {
-          methodBadge = '<span class="pill pill-method-vision" style="background:#e0e7ff; color:#3730a3; border-color:#c7d2fe;" title="Derin Hibrit Semantik LLM Zekası ile Metin ve Tablo Doğrulama">🧠 Hibrit LLM Destekli</span>';
-        } else {
-          methodBadge = '<span class="pill pill-method-text" title="Deterministik Kural ve Metin Motoru">📋 Metin Motoru</span>';
-        }
-
-        // LLM Status Pill & Explanatory Banner
-        let llmStatusPill = '';
-        let llmBanner = '';
-        if (item.llm_status === 'active') {
-          llmStatusPill = '<span class="llm-pill llm-pill-active">🟢 LLM Aktif (Doğrulandı)</span>';
-          llmBanner = '<div class="llm-banner llm-banner-active"><span>ℹ️</span><span><b>LLM Doğrulaması Devrede:</b> Metin ve tablo analizi yerel Ollama modeli tarafından gerçekleştirilmiş ve regex kural motoru çıktılarıyla arbitraj yapılmıştır.</span></div>';
-        } else if (item.llm_status === 'standby') {
-          llmStatusPill = '<span class="llm-pill llm-pill-standby">🔵 Standby (Kural Motoru Yeterli)</span>';
-          llmBanner = '<div class="llm-banner llm-banner-standby"><span>ℹ️</span><span><b>Kural Motoru Yeterli:</b> Deterministik kurallar %100 güven ile eşleştiği için LLM model çağrısına gerek duyulmamış, hızlı ve deterministik yol tercih edilmiştir.</span></div>';
-        } else if (item.llm_status === 'timeout') {
-          llmStatusPill = '<span class="llm-pill llm-pill-timeout">⏱️ Zaman Aşımı</span>';
-          llmBanner = '<div class="llm-banner llm-banner-timeout"><span>⚠️</span><span><b>LLM Zaman Aşımı:</b> Model yanıt süresi limiti aştığı için güvenli mod olarak deterministik regex motoru çıktıları esas alınmıştır.</span></div>';
-        } else {
-          llmStatusPill = '<span class="llm-pill llm-pill-offline">🟡 Ollama Kapalı (Deterministik Mod)</span>';
-          llmBanner = '<div class="llm-banner llm-banner-offline"><span>ℹ️</span><span><b>Deterministik Mod:</b> Ollama servisi kapalı veya erişilemediği için analiz kural motoru ve regex eşlemeleri ile güvenli şekilde tamamlanmıştır.</span></div>';
-        }
-
-        // LLM Trace Arbitration Decision Table
-        let traceHtml = '';
-        if (item.llm_trace && item.llm_trace.length > 0) {
-          const traceRows = item.llm_trace.map(t => {
-            let badgeClass = 'source-regex';
-            const s = String(t.source || '').toLowerCase();
-            if (s.includes('llm') || s.includes('vision')) badgeClass = 'source-llm';
-            if (s.includes('confirmed')) badgeClass = 'source-confirmed';
-            if (s.includes('conflict') || s.includes('fallback')) badgeClass = 'source-fallback';
-
-            return `
-              <tr>
-                <td><b>${escapeHtml(t.attribute || '—')}</b></td>
-                <td><code>${escapeHtml(t.regex_val !== null && t.regex_val !== undefined ? String(t.regex_val) : '—')}</code></td>
-                <td><code>${escapeHtml(t.llm_val !== null && t.llm_val !== undefined ? String(t.llm_val) : '—')}</code></td>
-                <td><b>${escapeHtml(t.final_val !== null && t.final_val !== undefined ? String(t.final_val) : '—')}</b></td>
-                <td><span class="llm-source-badge ${badgeClass}">${escapeHtml(t.source || '—')}</span></td>
-                <td>${escapeHtml(t.reason || '—')}</td>
-              </tr>
-            `;
-          }).join('');
-
-          traceHtml = `
-            <div>
-              <div style="font-weight: 700; font-size: 12px; color: var(--gray-700); margin-bottom: 6px;">
-                ⚖️ Hakemlik ve Değer Karar Tablosu (Arbitration Table):
-              </div>
+        traceHtml = `
+          <div>
+            <div style="font-weight: 700; font-size: 12px; color: var(--gray-700); margin-bottom: 6px;">
+              ⚖️ Hakemlik ve Değer Karar Tablosu (Arbitration Table):
+            </div>
+            <div class="table-wrap">
               <table class="llm-table">
                 <thead>
                   <tr>
@@ -2305,198 +3143,684 @@
                 </tbody>
               </table>
             </div>
-          `;
+          </div>
+        `;
+      }
+
+      const formatSpecsList = (specsObj) => {
+        if (!specsObj || typeof specsObj !== 'object' || Object.keys(specsObj).length === 0) {
+          return '<div style="color:var(--gray-500); font-style:italic; font-size:11px; padding: 4px 0;">Değer tespit edilmedi</div>';
         }
+        return Object.entries(specsObj).map(([k, v]) => `
+          <div class="specs-item">
+            <span class="specs-item-key">${escapeHtml(k)}:</span>
+            <span class="specs-item-val">${escapeHtml(v !== null && v !== undefined ? String(v) : '—')}</span>
+          </div>
+        `).join('');
+      };
 
-        // Raw Specs Side-by-Side (Regex Specs vs LLM Specs)
-        const formatSpecsList = (specsObj) => {
-          if (!specsObj || typeof specsObj !== 'object' || Object.keys(specsObj).length === 0) {
-            return '<div style="color:var(--gray-500); font-style:italic; font-size:11px; padding: 4px 0;">Değer tespit edilmedi</div>';
-          }
-          return Object.entries(specsObj).map(([k, v]) => `
-            <div class="specs-item">
-              <span class="specs-item-key">${escapeHtml(k)}:</span>
-              <span class="specs-item-val">${escapeHtml(v !== null && v !== undefined ? String(v) : '—')}</span>
+      const regexSpecsCount = Object.keys(item.regex_specs || {}).length;
+      const llmSpecsCount = Object.keys(item.llm_specs || {}).length;
+
+      const typesList = [...DEKA_MATERIAL_TYPES];
+      if (!isUnknownMat && !typesList.includes(currentMat)) {
+        typesList.unshift(currentMat);
+      }
+      const matOptionsHtml = (isUnknownMat ? '<option value="" disabled selected>— Malzeme Tipi Seçin —</option>' : '')
+        + typesList.map(t => {
+          const lbl = DEKA_MATERIAL_LABELS[t] ? `${t} · ${DEKA_MATERIAL_LABELS[t]}` : t;
+          return `<option value="${escapeHtml(t)}" ${t === currentMat ? 'selected' : ''}>${escapeHtml(lbl)}</option>`;
+        }).join('');
+
+      const defaultCounter = (item.specs && item.specs.serial_counter)
+        ? String(item.specs.serial_counter)
+        : '';
+
+      const cleanSpecs = {};
+      const srcSpecs = item.specs || item.raw_specs || {};
+      Object.entries(srcSpecs).forEach(([k, v]) => {
+        if (!INTERNAL_SPEC_KEYS.has(k) && v !== null && v !== undefined && typeof v !== 'object' && String(v).trim() !== '') {
+          cleanSpecs[k] = String(v);
+        }
+      });
+
+      const specsEntriesHtml = Object.entries(cleanSpecs).map(([k, v]) => `
+        <div class="specs-edit-row" style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
+          <input type="text" class="edit-spec-key" value="${escapeHtml(k)}" placeholder="Özellik Anahtarı (örn: package)" style="flex:1;max-width:190px;font-size:12px;padding:5px 8px;border:1px solid var(--gray-300);border-radius:4px;background:#f9fafb;">
+          <input type="text" class="edit-spec-val" value="${escapeHtml(v)}" placeholder="Değer" style="flex:2;font-size:12px;padding:5px 8px;border:1px solid var(--gray-300);border-radius:4px;">
+          <button type="button" class="btn-remove-spec-row" style="background:transparent;border:none;color:var(--gray-500);cursor:pointer;font-size:14px;" title="Kaldır" aria-label="Satırı kaldır">✕</button>
+        </div>
+      `).join('');
+
+      const validDatasheetUrl = safeHttpUrl(item.datasheet_url);
+      const research = item.datasheet_research || {};
+      const researchLabels = {
+        verified: 'Üretici PDF kaynağında bulunan özellikler',
+        not_found: 'Tam ürün kodunu içeren resmî PDF bulunamadı',
+        no_evidence: 'PDF bulundu fakat teknik kanıt yetersiz',
+        conflict: 'Üretici verisi mevcut ürün bilgisiyle çelişiyor',
+        ambiguous_manufacturer: 'Aynı ürün kodu birden fazla üreticide bulundu',
+        budget_limit: 'Günlük Gemini araştırma sınırı doldu',
+        quota_exhausted: 'Gemini API kota / istek sınırına ulaşıldı',
+        in_progress: 'Bu ürün için araştırma devam ediyor',
+        error: 'Gemini araştırması tamamlanamadı',
+        offline: 'Gemini araştırması erişilemiyor',
+      };
+      const researchRows = Object.entries(research.evidence || {});
+
+      const verifyDrawerHtml = `
+        <details class="verify-inline-drawer" id="verify-drawer-${idx}">
+          <summary class="btn-toggle-verify">
+            <span style="display:flex;align-items:center;gap:6px;">
+              <span>✏️</span>
+              <span>Özellikleri Düzenle &amp; Hafızaya Onaylı Kaydet (Golden Record)</span>
+            </span>
+            <span style="font-size:11px;font-weight:400;color:var(--gray-500);">Düzenleyip kalıcı hafızaya kaydetmek için tıklayın</span>
+          </summary>
+          <div class="verify-inline-content">
+            <div class="verify-form-grid">
+              <div class="verify-field">
+                <label for="verify-mat-${idx}">Malzeme Tipi (ERP Kodu Başı):</label>
+                <select class="verify-mat-select" id="verify-mat-${idx}">
+                  ${matOptionsHtml}
+                </select>
+              </div>
+              <div class="verify-field">
+                <label for="verify-counter-${idx}">ERP Sayaç Numarası (Opsiyonel):</label>
+                <input type="text" class="verify-counter-input" id="verify-counter-${idx}" value="${escapeHtml(defaultCounter)}" placeholder="Örn: 0315 (boş bırakılabilir)">
+              </div>
+              <div class="verify-field" style="grid-column: 1 / -1;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                  <label style="margin:0;">Teknik Özellikler (Key-Value):</label>
+                  <button type="button" class="btn-sample-chip btn-add-spec-row" data-card-idx="${idx}" style="font-size:10px;padding:2px 8px;">+ Yeni Özellik Ekle</button>
+                </div>
+                <div class="verify-specs-container" id="verify-specs-container-${idx}">
+                  ${specsEntriesHtml || '<div class="specs-empty-hint" style="font-size:11px;color:var(--gray-500);padding:4px 0;">Henüz özellik yok. "+ Yeni Özellik Ekle" ile ekleyebilirsiniz.</div>'}
+                </div>
+              </div>
+              <div class="verify-field" style="grid-column: 1 / -1;">
+                <label for="verify-notes-${idx}">Mühendis Onay Notu (Opsiyonel):</label>
+                <input type="text" class="verify-notes-input" id="verify-notes-${idx}" placeholder="Örn: Ar-Ge onaylı parça; kılıf ve elektriksel değerler teyit edildi">
+              </div>
             </div>
-          `).join('');
-        };
+            <div style="margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:12px;">
+              <span class="verify-feedback" id="verify-feedback-${idx}" style="font-size:12px;font-weight:600;"></span>
+              <button type="button" class="btn-save-golden" data-card-idx="${idx}" data-pn="${escapeHtml(item.part_number)}">
+                <span>💾</span>
+                <span>Onayla ve Hafızaya Kaydet (Golden Record)</span>
+              </button>
+            </div>
+          </div>
+        </details>
+      `;
 
-        const regexSpecsCount = Object.keys(item.regex_specs || {}).length;
-        const llmSpecsCount = Object.keys(item.llm_specs || {}).length;
+      const showRichSeparate = item.rich_description && item.rich_description !== item.suggested_description && item.rich_description !== 'Bilinmiyor';
 
-        return `
-          <article class="component-card">
+      return `
+        <article class="component-card" id="component-card-${idx}" ${nested ? 'style="border-color:#cbd5e1;box-shadow:0 2px 6px rgba(0,0,0,0.05);"' : ''}>
+          ${nested ? '' : `
             <div class="component-header">
               <div class="component-title-box">
-                <span class="component-pn">${escapeHtml(item.part_number)}</span>
-                <span class="badge-tag pill-blue">${escapeHtml(item.material_type_name)}</span>
+                <span class="component-pn">${escapeHtml(item.part_number || item.filename)}</span>
+                <span class="badge-tag ${isUnknownMat ? 'pill-hata' : 'pill-blue'} card-mat-badge">${escapeHtml(item.material_type_name || item.material_type)}</span>
               </div>
               <div class="component-badges">
-                ${methodBadge}
-                <span class="badge-tag pill-uygun">%${Math.round(item.confidence * 100)} Güven</span>
-                <span class="badge-tag pill-gray">${escapeHtml(item.inferred_mounting)}</span>
-                <span class="badge-tag pill-gray">${escapeHtml(item.page_count)} Sayfa</span>
+                <span class="card-method-badge-wrap">${methodBadge}</span>
+                <span class="badge-tag ${confClass} card-conf-badge">%${confPct} Güven</span>
+                ${item.inferred_mounting ? `<span class="badge-tag pill-gray card-mount-badge">${escapeHtml(item.inferred_mounting)}</span>` : ''}
+                ${item.page_count ? `<span class="badge-tag pill-gray">${escapeHtml(item.page_count)} Sayfa</span>` : ''}
+              </div>
+            </div>
+          `}
+
+          <div class="component-body" ${nested ? 'style="padding:16px;gap:14px;"' : ''}>
+            ${item.error ? `
+              <div class="card-alert-error" role="alert">
+                <b>⚠️ Hata:</b> ${escapeHtml(item.error)}
+              </div>
+            ` : ''}
+
+            ${item.is_catalog ? `
+              <div class="catalog-warning-box card-alert-info">
+                <div style="font-weight:700; display:flex; align-items:center; gap:6px; margin-bottom:4px;">
+                  <span>${item.page_count ? '⚠️ Genel Seri / Katalog Dokümanı Tespit Edildi' : '⚠️ Seri / Aile Ürünü Tespit Edildi'}</span>
+                </div>
+                <div>${escapeHtml(item.summary_text)}</div>
+                ${item.detected_part_numbers && item.detected_part_numbers.length ? `
+                  <div style="margin-top:8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span style="font-weight:600; color:#78350f;">${item.page_count ? 'Dokümanda Tespit Edilen Kodlar:' : 'Katalogdaki Tam Varyant Kodları:'}</span>
+                    ${item.detected_part_numbers.slice(0, 6).map(mpn => `
+                      <button type="button" class="btn-mpn-chip" data-filename="${escapeHtml(item.filename)}" data-mpn="${escapeHtml(mpn)}">${escapeHtml(mpn)} ↗</button>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : (isUnknownMat && item.summary_text && !item.error ? `
+              <div class="card-alert-info">
+                ${escapeHtml(item.summary_text)}
+              </div>
+            ` : (item.detected_part_numbers && item.detected_part_numbers.length ? `
+              <div class="card-alert-info" style="margin-bottom:10px; background:#f8fafc; border-color:#cbd5e1; color:#334155;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span style="font-weight:600; color:#475569;">Benzer Aile Kodları:</span>
+                  ${item.detected_part_numbers.slice(0, 6).map(mpn => `
+                    <button type="button" class="btn-mpn-chip" data-filename="${escapeHtml(item.filename)}" data-mpn="${escapeHtml(mpn)}">${escapeHtml(mpn)} ↗</button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''))}
+
+            <!-- 2-Column ERP Output Hero -->
+            <div class="erp-output-grid">
+              <div class="erp-box">
+                <div class="erp-box-label">
+                  <span>Önerilen ERP Açıklaması (SORTNO Sıralı)</span>
+                  <button type="button" class="btn-copy" id="${copyIdDesc}" data-copy-text="${escapeHtml(item.suggested_description || '')}">📋 Kopyala</button>
+                </div>
+                <div class="erp-box-content">
+                  <span class="erp-box-val card-desc-text" style="font-size: 13px; color: var(--deka-red); font-weight: 700;">${escapeHtml(item.suggested_description || 'Açıklama üretilemedi')}</span>
+                </div>
+                ${showRichSeparate ? `
+                  <div style="margin-top:8px; padding-top:8px; border-top:1px dashed var(--gray-200);">
+                    <div class="erp-box-label" style="margin-bottom:4px;">
+                      <span style="color:#15803d;">⭐ Mühendislik Özeti</span>
+                      <button type="button" class="btn-copy" id="${copyIdRich}" data-copy-text="${escapeHtml(item.rich_description || '')}">📋 Kopyala</button>
+                    </div>
+                    <span class="erp-box-val card-rich-text" style="font-size: 12px; color: #15803d; font-weight: 600;">${escapeHtml(item.rich_description)}</span>
+                  </div>
+                ` : ''}
+              </div>
+
+              <div class="erp-box">
+                <div class="erp-box-label">
+                  <span>Önerilen DEKA ERP Kodu</span>
+                  <button type="button" class="btn-copy" id="${copyIdCode}" ${item.erp_complete ? '' : 'disabled'} data-copy-text="${escapeHtml(item.suggested_erp_code || '')}">📋 Kodu Kopyala</button>
+                </div>
+                <div class="erp-status">${escapeHtml(item.erp_status || '')}</div>
+                ${research.status ? `
+                  <details class="card-alert-info" style="margin-top:6px;">
+                    <summary>${escapeHtml(researchLabels[research.status] || research.status)}
+                      ${research.cached ? ' · Önbellekten' : ''}
+                    </summary>
+                    ${research.model ? `<div>Model ${escapeHtml(research.model)}</div>` : ''}
+                    ${Array.isArray(research.manufacturers) ? `<div>${escapeHtml(research.manufacturers.join(', '))}</div>` : ''}
+                    ${researchRows.map(([name, evidence]) => `
+                      <div style="margin-top:5px;">
+                        <b>${escapeHtml(name)}</b> · ${escapeHtml(evidence.value)}
+                        · PDF sayfa ${escapeHtml(evidence.page)}
+                        <div>${escapeHtml(evidence.quote)}</div>
+                      </div>
+                    `).join('')}
+                  </details>
+                ` : ''}
+                <div class="erp-box-content" style="flex-wrap: wrap;">
+                  <code class="card-erp-code" style="font-size: 15px; color: #1e40af; font-weight: 700; word-break: break-all;">${escapeHtml(item.suggested_erp_code || '—')}</code>
+                  ${validDatasheetUrl ? `
+                    <a class="datasheet-link-btn" href="${escapeHtml(validDatasheetUrl)}" target="_blank" rel="noopener noreferrer">${item.is_sibling_family || item.is_catalog ? '📄 Aile / varyant PDF' : '📄 Datasheet PDF'} ↗</a>
+                  ` : ''}
+                </div>
+                ${item.suggested_erp_code && /0+XX/.test(item.suggested_erp_code) ? `
+                  <span class="pill pill-blue" style="font-size: 10px; margin-top:4px;">
+                    ℹ️ <b>0XX / 000XX / 0000XX:</b> DEKA ERP dahili sıra numarasıdır (aşağıdan özelleştirilebilir).
+                  </span>
+                ` : ''}
+                ${Array.isArray(item.dictionary_gaps) && item.dictionary_gaps.length > 0 ? `
+                  <div style="margin-top:6px; padding:6px 8px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; font-size:11px; color:#92400e;">
+                    <div><b>⚠️ Yeni Canias Sözlük Tanımı Gerekli:</b> <code>${escapeHtml(item.suggested_erp_template || item.suggested_erp_code || '')}</code></div>
+                    ${item.dictionary_gaps.map(g => `<div style="margin-top:2px;">• ${escapeHtml(g.reason || `${g.attribute_name}: ${g.extracted_value}`)}</div>`).join('')}
+                  </div>
+                ` : ''}
               </div>
             </div>
 
-            <div class="component-body">
-              ${item.is_catalog ? `
-                <div class="catalog-warning-box" style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:12px 14px; margin-bottom:12px; font-size:12px; color:#92400e;">
-                  <div style="font-weight:700; display:flex; align-items:center; gap:6px; margin-bottom:4px;">
-                    <span>⚠️ Genel Seri / Katalog Dokümanı Tespit Edildi</span>
-                  </div>
-                  <div style="line-height:1.5;">
-                    ${escapeHtml(item.summary_text)}
-                  </div>
-                  ${item.detected_part_numbers && item.detected_part_numbers.length ? `
-                    <div style="margin-top:8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                      <span style="font-weight:600; color:#78350f;">Dokümanda Tespit Edilen Kodlar:</span>
-                      ${item.detected_part_numbers.slice(0, 6).map(mpn => `
-                        <button type="button" class="btn-mpn-chip" data-filename="${escapeHtml(item.filename)}" data-mpn="${escapeHtml(mpn)}">${escapeHtml(mpn)} ↗</button>
-                      `).join('')}
-                    </div>
-                  ` : ''}
-                </div>
-              ` : ''}
-
-              <!-- ERP Output Highlights -->
-              ${item.rich_description && item.rich_description !== item.suggested_description ? `
-              <div class="erp-box" style="margin-bottom: 8px; border-left: 4px solid #10b981; background: #f0fdf4;">
-                <div class="erp-box-label">
-                  <span style="color: #065f46; font-weight: 700;">⭐ Zenginleştirilmiş Mühendislik Açıklaması (Sektör Standardı)</span>
-                  <button type="button" class="btn-copy" id="${copyIdRich}" data-copy-text="${escapeHtml(item.rich_description || '')}">📋 Açıklamayı Kopyala</button>
-                </div>
-                <div class="erp-box-content" style="margin-top: 4px;">
-                  <span class="erp-box-val" style="font-size: 14px; color: #047857; font-weight: 700;">${escapeHtml(item.rich_description)}</span>
-                </div>
-              </div>
-              ` : ''}
-
-              <div class="erp-box" style="margin-bottom: 8px;">
-                <div class="erp-box-label">
-                  <span>Önerilen ERP Açıklaması (Malzeme Tipleri Sözlüğündeki VALUE AÇIKLAMASI & SORTNO Sıralı)</span>
-                  <button type="button" class="btn-copy" id="${copyIdDesc}" data-copy-text="${escapeHtml(item.suggested_description || '')}">📋 Açıklamayı Kopyala</button>
-                </div>
-                <div class="erp-box-content" style="margin-top: 4px;">
-                  <span class="erp-box-val" style="font-size: 14px; color: var(--deka-red); font-weight: 700;">${escapeHtml(item.suggested_description || 'Açıklama üretilemedi')}</span>
-                </div>
-              </div>
-
-              ${item.suggested_erp_code ? `
-              <div class="erp-box" style="margin-bottom: 12px;">
-                <div class="erp-box-label">
-                  <span>Önerilen ERP Kodu (Sözlük Kural Kodları Birleşimi)</span>
-                  <button type="button" class="btn-copy" id="${copyIdCode}" data-copy-text="${escapeHtml(item.suggested_erp_code || '')}">📋 Kodu Kopyala</button>
-                </div>
-                <div class="erp-box-content" style="margin-top: 4px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                  <code style="font-size: 14px; color: #1e40af; font-weight: 700;">${escapeHtml(item.suggested_erp_code)}</code>
-                  ${methodBadge}
-                  ${item.suggested_erp_code.includes('0000XX') ? `
-                  <span class="pill" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-size: 11px;">
-                    ℹ️ <b>0000XX:</b> DEKA ERP dahili sayaç numarasıdır (örn: 000023). Üretici datasheet'inde bulunmaz; ERP veritabanı sıra numarasıdır.
-                  </span>
-                  ` : ''}
-                </div>
-              </div>
-              ` : `
-              <div class="erp-box" style="margin-bottom: 12px;">
-                <div class="erp-box-label">
-                  <span>Analiz Yöntemi</span>
-                </div>
-                <div class="erp-box-content" style="margin-top: 4px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                  ${methodBadge}
-                </div>
-              </div>
-              `}
-
-              <!-- Properties Breakdown Table -->
+            <!-- Properties Breakdown Table -->
+            ${(item.properties && item.properties.length > 0) ? `
               <div>
                 <div style="font-size:12px;font-weight:700;color:var(--gray-700);margin-bottom:6px;">
-                  Malzeme Tipleri Dosyasıyla Eşleşen Özellikler (${item.properties.length} Özellik):
+                  Malzeme Tipleri Sözlüğü Eşleşmeleri (<span class="card-props-count">${item.properties.length}</span>&nbsp;Özellik):
                 </div>
-                <table class="card-props-table">
-                  <thead>
-                    <tr>
-                      <th>ERP Özellik Adı (ÖZELLİK AÇIKLAMASI)</th>
-                      <th>SORTNO</th>
-                      <th>Datasheet Değeri</th>
-                      <th>Eşleşen Değer (VALUE AÇIKLAMASI)</th>
-                      <th>ERP Değer Kodu (VALUE Sütunu)</th>
-                      <th>Eşleşme Durumu</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${propsRows || '<tr><td colspan="6" class="empty">Özellik bulunamadı.</td></tr>'}
-                  </tbody>
-                </table>
+                <div class="table-wrap">
+                  <table class="card-props-table">
+                    <thead>
+                      <tr>
+                        <th>ERP Özellik Adı</th>
+                        <th>SORTNO</th>
+                        <th>Datasheet / Kaynak Değeri</th>
+                        <th>Eşleşen ERP Açıklaması</th>
+                        <th>ERP Kodu</th>
+                        <th>Durum</th>
+                      </tr>
+                    </thead>
+                    <tbody class="card-props-tbody">
+                      ${propsRows}
+                    </tbody>
+                  </table>
+                </div>
               </div>
+            ` : ''}
 
-              <!-- Collapsible LLM Arbitration Accordion (closed by default) -->
-              <details class="llm-trace-accordion">
-                <summary class="llm-trace-summary">
-                  <div class="llm-trace-summary-left">
-                    <span>🤖 Yapay Zeka (LLM) & Karar Geçmişi</span>
-                    ${llmStatusPill}
+            <!-- Inline Verification & Golden Record Drawer -->
+            ${verifyDrawerHtml}
+
+            <!-- Collapsible LLM Arbitration Accordion (closed by default) -->
+            <details class="llm-trace-accordion">
+              <summary class="llm-trace-summary">
+                <div class="llm-trace-summary-left">
+                  <span>🤖 Yapay Zeka (LLM) & Karar Geçmişi</span>
+                  ${llmStatusPill}
+                </div>
+                <span class="llm-trace-summary-hint">(Tıklayarak inceleyin)</span>
+              </summary>
+              <div class="llm-trace-content">
+                ${llmBanner}
+                ${traceHtml}
+                <div>
+                  <div style="font-weight: 700; font-size: 12px; color: var(--gray-700); margin-bottom: 6px;">
+                    🔍 Ham Çıkarım Parametreleri Karşılaştırması:
                   </div>
-                  <span class="llm-trace-summary-hint">(Tıklayarak inceleyin)</span>
-                </summary>
-                <div class="llm-trace-content">
-                  ${llmBanner}
-                  ${traceHtml}
-                  <div>
-                    <div style="font-weight: 700; font-size: 12px; color: var(--gray-700); margin-bottom: 6px;">
-                      🔍 Ham Çıkarım Parametreleri Karşılaştırması:
-                    </div>
-                    <div class="specs-comparison-grid">
-                      <div class="specs-pane">
-                        <div class="specs-pane-title">📋 Regex Parametreleri (${regexSpecsCount})</div>
-                        <div class="specs-list">
-                          ${formatSpecsList(item.regex_specs)}
-                        </div>
+                  <div class="specs-comparison-grid">
+                    <div class="specs-pane">
+                      <div class="specs-pane-title">📋 Regex Parametreleri (${regexSpecsCount})</div>
+                      <div class="specs-list">
+                        ${formatSpecsList(item.regex_specs)}
                       </div>
-                      <div class="specs-pane">
-                        <div class="specs-pane-title">🤖 LLM Parametreleri (${llmSpecsCount})</div>
-                        <div class="specs-list">
-                          ${formatSpecsList(item.llm_specs)}
-                        </div>
+                    </div>
+                    <div class="specs-pane">
+                      <div class="specs-pane-title">🤖 LLM Parametreleri (${llmSpecsCount})</div>
+                      <div class="specs-list">
+                        ${formatSpecsList(item.llm_specs)}
                       </div>
                     </div>
                   </div>
                 </div>
-              </details>
+              </div>
+            </details>
+          </div>
+        </article>
+      `;
+    }
 
-            </div>
-          </article>
+    function renderBatchTable() {
+      const container = document.querySelector('#ds-cards-container');
+      if (!container) return;
+      const q = (currentBatchQuery || '').trim().toLowerCase();
+
+      const filtered = lastDsAnalyses
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ item }) => {
+          const isResolved = Boolean(item && item.erp_complete);
+          if (currentBatchFilter === 'RESOLVED' && !isResolved) return false;
+          if (currentBatchFilter === 'MISSING' && isResolved) return false;
+          if (q) {
+            const hay = `${item.part_number || ''} ${item.material_type || ''} ${item.suggested_erp_code || ''} ${item.suggested_description || ''} ${item.rich_description || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+      if (!filtered.length) {
+        container.innerHTML = '<div class="empty">Filtreye uygun bileşen bulunamadı.</div>';
+        return;
+      }
+
+      const rowsHtml = filtered.map(({ item, idx }) => {
+        const isUnknown = !item.material_type || item.material_type === 'BİLİNMİYOR';
+        const isExpanded = expandedBatchIdx === idx;
+        const primaryDesc = item.suggested_description || item.rich_description || 'Çözümlenemedi';
+        const showSubRich = item.rich_description && item.rich_description !== primaryDesc && item.rich_description !== 'Bilinmiyor';
+        const validPdf = safeHttpUrl(item.datasheet_url);
+
+        const summaryRow = `
+          <tr class="batch-row ${isExpanded ? 'expanded' : ''}" data-batch-idx="${idx}" id="batch-row-${idx}">
+            <td style="color:var(--gray-400);font-weight:600;width:36px;">${idx + 1}</td>
+            <td style="white-space:nowrap;">
+              <b style="font-family:ui-monospace,monospace;font-size:12px;color:var(--gray-800);">${escapeHtml(item.part_number || item.filename)}</b>
+              ${validPdf ? ` <a href="${escapeHtml(validPdf)}" target="_blank" rel="noopener noreferrer" title="${item.is_sibling_family || item.is_catalog ? 'Aile / varyant PDF' : 'Datasheet bağlantısı'}" style="text-decoration:none;font-size:12px;">📄</a>` : ''}
+            </td>
+            <td style="white-space:nowrap;">
+              <span class="pill ${isUnknown ? 'pill-hata' : 'pill-blue'} batch-mat-pill">${escapeHtml(item.material_type || 'BİLİNMİYOR')}</span>
+              ${item.inferred_mounting ? `<span class="pill pill-gray" style="margin-left:3px;">${escapeHtml(item.inferred_mounting)}</span>` : ''}
+            </td>
+            <td style="white-space:nowrap;">
+              <span class="batch-cell-code batch-erp-code-cell">${escapeHtml(item.suggested_erp_code || '—')}</span>
+              ${item.erp_complete && item.suggested_erp_code ? `<button type="button" class="btn-copy btn-copy-mini batch-copy-code-btn" data-copy-text="${escapeHtml(item.suggested_erp_code)}" title="ERP Kodunu Kopyala">📋</button>` : ''}
+              <div style="margin-top:3px;white-space:normal;font-size:11px;">${escapeHtml(item.erp_status || '')}</div>
+            </td>
+            <td class="batch-cell-desc">
+              <div style="display:flex;align-items:flex-start;justify-content:flex-start;gap:8px;">
+                <div style="min-width:0;">
+                  <div class="batch-desc-primary batch-desc-cell">${escapeHtml(primaryDesc)}</div>
+                  ${showSubRich ? `<div class="batch-desc-sub batch-rich-cell">${escapeHtml(item.rich_description)}</div>` : ''}
+                </div>
+                ${item.suggested_description ? `<button type="button" class="btn-copy btn-copy-mini batch-copy-desc-btn" style="flex-shrink:0;" data-copy-text="${escapeHtml(item.suggested_description)}" title="Açıklamayı Kopyala">📋</button>` : ''}
+              </div>
+            </td>
+            <td style="white-space:nowrap;" class="batch-method-cell">${getMethodBadgeHtml(item, true)}</td>
+            <td style="text-align:right;white-space:nowrap;">
+              <button type="button" class="btn-batch-detail" data-batch-idx="${idx}">${isExpanded ? 'Kapat ▴' : 'Detay ▾'}</button>
+            </td>
+          </tr>
         `;
+
+        const detailRow = isExpanded ? `
+          <tr class="batch-detail-row" id="batch-detail-row-${idx}">
+            <td colspan="7">
+              <div class="ds-detail-panel">
+                ${buildComponentCardHtml(item, idx, true)}
+              </div>
+            </td>
+          </tr>
+        ` : '';
+
+        return summaryRow + detailRow;
       }).join('');
+
+      container.innerHTML = `
+        <div class="table-wrap" style="max-height:none;">
+          <table class="ds-batch-table" id="ds-batch-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Parça Kodu (MPN)</th>
+                <th>Tip / Montaj</th>
+                <th>Önerilen ERP Kodu</th>
+                <th>ERP Açıklaması &amp; Mühendislik Özeti</th>
+                <th>Durum / Kaynak</th>
+                <th style="text-align:right;">İşlem</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderDatasheetResults(data) {
+      const container = document.querySelector('#ds-cards-container');
+      const resultsSection = document.querySelector('#ds-results');
+      const downloadLink = document.querySelector('#ds-download-link');
+      const titleElem = document.querySelector('#ds-results-title');
+      const batchStrip = document.querySelector('#ds-batch-summary');
+
+      const analyses = Array.isArray(data.analyses) ? data.analyses : [];
+      lastDsAnalyses = analyses;
+      currentBatchFilter = 'ALL';
+      currentBatchQuery = '';
+      expandedBatchIdx = null;
+
+      const count = data.count || analyses.length;
+      titleElem.textContent = `ERP Eşleme Sonuçları (${count} Parça)`;
+      if (data.download_url) {
+        downloadLink.href = data.download_url;
+        downloadLink.textContent = 'Tümünü Excel Olarak İndir (.xlsx) ↓';
+        downloadLink.removeAttribute('aria-disabled');
+      } else {
+        downloadLink.removeAttribute('href');
+        downloadLink.setAttribute('aria-disabled', 'true');
+        downloadLink.textContent = 'Güncel Excel için analizi tekrarlayın';
+      }
+      downloadLink.dataset.downloadUrl = data.download_url || '';
+
+      if (analyses.length > 1) {
+        const resolvedCnt = analyses.filter(a => a && a.erp_complete).length;
+        const unresolvedCnt = analyses.length - resolvedCnt;
+        if (batchStrip) {
+          batchStrip.className = 'batch-toolbar';
+          batchStrip.innerHTML = `
+            <div class="batch-filter-pills">
+              <button type="button" class="batch-filter-btn active" data-batch-filter="ALL">Tümü (${analyses.length})</button>
+              <button type="button" class="batch-filter-btn" data-batch-filter="RESOLVED">ERP alanları tam (${resolvedCnt})</button>
+              ${unresolvedCnt > 0 ? `<button type="button" class="batch-filter-btn" data-batch-filter="MISSING">⚠️ Kontrol gerekli (${unresolvedCnt})</button>` : ''}
+            </div>
+            <input type="text" class="batch-search-input" id="batch-search-input" placeholder="Sonuçlarda ara (MPN, ERP, açıklama)...">
+          `;
+          batchStrip.style.display = 'flex';
+        }
+        container.style.padding = '0';
+        renderBatchTable();
+      } else {
+        if (batchStrip) {
+          batchStrip.style.display = 'none';
+          batchStrip.innerHTML = '';
+        }
+        container.style.padding = '20px 24px';
+        container.innerHTML = analyses.map((item, idx) => buildComponentCardHtml(item, idx, false)).join('');
+      }
 
       resultsSection.classList.add('show');
       resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
+    // ═══════════════════════════════════════════════════════════
+    // SYSTEM STATUS & COMPONENT LIBRARY LOGIC
+    // ═══════════════════════════════════════════════════════════
+    async function refreshSystemStatus() {
+      try {
+        const resp = await fetch('/api/system/status');
+        if (!resp.ok) return;
+        const data = await parseJsonSafe(resp);
+
+        // Tier 1: SQLite Memory DB
+        const mem = data.memory_db || {};
+        const totalElem = document.querySelector('#status-memory-total');
+        const verElem = document.querySelector('#status-memory-verified');
+        if (totalElem) totalElem.textContent = mem.total_count ?? 0;
+        if (verElem) verElem.textContent = mem.verified_count ?? 0;
+
+        // Tier 3: Distributor APIs (DigiKey + Mouser + JLCPCB/LCSC + Public Web)
+        const dist = data.distributor_apis || {};
+        const dkOn = Boolean(dist.digikey && dist.digikey.configured);
+        const msOn = Boolean(dist.mouser && dist.mouser.configured);
+        const jlcOn = Boolean(dist.jlcpcb && dist.jlcpcb.configured);
+        const webOn = Boolean(dist.public_web && dist.public_web.configured);
+        const distBadge = document.querySelector('#status-distributor-badge');
+        const distText = document.querySelector('#status-distributor-text');
+        const distSub = document.querySelector('#status-distributor-sub');
+        if (distBadge && distText) {
+          const activeApis = [];
+          if (dkOn) activeApis.push('DigiKey');
+          if (msOn) activeApis.push('Mouser');
+          if (jlcOn) activeApis.push('JLCPCB/LCSC');
+          if (activeApis.length) {
+            distBadge.textContent = 'API Aktif';
+            distBadge.className = 'pill pill-uygun';
+            distText.textContent = activeApis.join(' + ') + ' API';
+            if (distSub) distSub.textContent = 'Tüm aramalarda otomatik canlı katalog sorgusu';
+          } else if (webOn) {
+            distBadge.textContent = 'Web Modu';
+            distBadge.className = 'pill pill-blue';
+            distText.textContent = 'Genel Web Kataloğu';
+            if (distSub) distSub.textContent = 'API anahtarı olmadan web çözümleme aktif';
+          } else {
+            distBadge.textContent = 'Pasif';
+            distBadge.className = 'pill pill-gray';
+            distText.textContent = 'Yapılandırılmadı';
+          }
+        }
+
+        // Tier 4: Cloud LLM & Local Ollama
+        const ai = data.ai_engines || {};
+        const cloudOn = Boolean(ai.cloud_llm && ai.cloud_llm.configured);
+        const ollamaOn = Boolean(ai.local_ollama && ai.local_ollama.available);
+        const aiBadge = document.querySelector('#status-ai-badge');
+        const aiText = document.querySelector('#status-ai-text');
+        const aiSub = document.querySelector('#status-ai-sub');
+        if (aiBadge && aiText) {
+          if (cloudOn && ollamaOn) {
+            aiBadge.textContent = 'Çift Aktif';
+            aiBadge.className = 'pill pill-uygun';
+            aiText.textContent = `Bulut (${ai.cloud_llm.provider}) + Ollama`;
+            if (aiSub) aiSub.textContent = `Model: ${ai.cloud_llm.model || 'Bulut AI'} · Yerel yedek hazır`;
+          } else if (cloudOn) {
+            aiBadge.textContent = 'Bulut Aktif';
+            aiBadge.className = 'pill pill-uygun';
+            aiText.textContent = `Bulut AI (${ai.cloud_llm.provider || 'LLM'})`;
+            if (aiSub) aiSub.textContent = `Model: ${ai.cloud_llm.model || 'Aktif'}`;
+          } else if (ollamaOn) {
+            aiBadge.textContent = 'Yerel Aktif';
+            aiBadge.className = 'pill pill-method-vision';
+            aiText.textContent = 'Yerel Ollama AI';
+            if (aiSub) aiSub.textContent = ai.local_ollama.text_model || ai.local_ollama.vision_model || 'Yerel model hazır';
+          } else {
+            aiBadge.textContent = 'Pasif';
+            aiBadge.className = 'pill pill-uyari';
+            aiText.textContent = 'Kural Motoru Modu';
+            if (aiSub) aiSub.textContent = 'Bulut API anahtarı veya Ollama aktif değil';
+          }
+        }
+      } catch (e) {}
+    }
+
+    let libraryAbortCtrl = null;
+
+    function getLibraryFilterState() {
+      const searchEl = document.querySelector('#lib-search-input');
+      const matEl = document.querySelector('#lib-mat-filter');
+      const verEl = document.querySelector('#lib-verified-only');
+      return {
+        q: searchEl ? searchEl.value.trim() : '',
+        mat: matEl ? matEl.value : '',
+        verifiedOnly: verEl ? verEl.checked : false,
+      };
+    }
+
+    async function loadComponentLibrary(searchQuery = '', verifiedOnly = false, materialType = '') {
+      const tbody = document.querySelector('#lib-table-body');
+      if (!tbody) return;
+      if (libraryAbortCtrl) libraryAbortCtrl.abort();
+      libraryAbortCtrl = new AbortController();
+
+      tbody.innerHTML = '<tr><td colspan="8" class="empty">Yükleniyor...</td></tr>';
+
+      try {
+        const params = new URLSearchParams();
+        if (searchQuery) params.set('q', searchQuery);
+        if (materialType) params.set('material_type', materialType);
+        if (verifiedOnly) params.set('verified_only', 'true');
+
+        const resp = await fetch(`/api/components?${params.toString()}`, { signal: libraryAbortCtrl.signal });
+        if (!resp.ok) throw new Error('Kütüphane listesi alınamadı');
+        const data = await parseJsonSafe(resp);
+        const items = data.items || [];
+        const stats = data.stats || {};
+        const countInfo = document.querySelector('#lib-count-info');
+        if (countInfo) {
+          const totalAll = Number(stats.total_count || stats.total_components || items.length);
+          if (items.length > 0 && totalAll > items.length && !searchQuery && !materialType && !verifiedOnly) {
+            countInfo.textContent = `Gösterilen: son ${items.length} / toplam ${totalAll} kayıt (daha fazlası için arama veya malzeme tipi filtresini kullanın).`;
+            countInfo.style.display = 'block';
+          } else if (items.length > 0) {
+            countInfo.textContent = `Gösterilen: ${items.length} kayıt`;
+            countInfo.style.display = 'block';
+          } else {
+            countInfo.style.display = 'none';
+          }
+        }
+
+        if (!items.length) {
+          tbody.innerHTML = '<tr><td colspan="8" class="empty">Kayıtlı bileşen bulunamadı.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = items.map(c => {
+          const isVer = c.is_verified;
+          const statusBadge = isVer
+            ? '<span class="pill pill-golden-record" style="white-space:nowrap;">⭐ Onaylı (Golden Record)</span>'
+            : '<span class="pill pill-memory-cache" style="white-space:nowrap;">Önbellek</span>';
+          const srcRaw = c.source || 'memory';
+          const srcLabel = SOURCE_DISPLAY_LABELS[srcRaw] || srcRaw;
+
+          const dateStr = c.updated_at ? new Date(c.updated_at).toLocaleDateString('tr-TR') : '—';
+          return `
+            <tr>
+              <td style="white-space:nowrap;"><b style="font-size:13px;">${escapeHtml(c.part_number)}</b></td>
+              <td style="white-space:nowrap;"><span class="pill pill-blue">${escapeHtml(c.material_type)}</span></td>
+              <td style="white-space:nowrap;"><code>${escapeHtml(c.erp_code || '—')}</code></td>
+              <td style="max-width:260px;font-size:11px;">${escapeHtml(c.suggested_description || c.rich_description || '—')}</td>
+              <td style="white-space:nowrap;"><span class="pill pill-gray">${escapeHtml(srcLabel)}</span></td>
+              <td style="white-space:nowrap;">${statusBadge}</td>
+              <td style="text-align:center;font-size:11px;color:var(--gray-500);white-space:nowrap;">${escapeHtml(dateStr)}</td>
+              <td style="text-align:right;white-space:nowrap;">
+                <button type="button" class="btn-sample-chip btn-lib-analyze" data-pn="${escapeHtml(c.part_number)}" title="Tek tıkla çözümle">⚡ Çözümle</button>
+                <button type="button" class="btn-remove-pdf btn-lib-delete" data-pn="${escapeHtml(c.part_number)}" title="Hafızadan Sil" aria-label="Hafızadan sil" style="margin-left:4px;">🗑️</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        tbody.innerHTML = `<tr><td colspan="8" class="empty" style="color:var(--deka-red);">${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    // Batch Toolbar Delegated Events (Filter pills + Search input)
+    const dsBatchSummary = document.querySelector('#ds-batch-summary');
+    if (dsBatchSummary) {
+      dsBatchSummary.addEventListener('click', e => {
+        const filterBtn = e.target.closest('.batch-filter-btn');
+        if (!filterBtn) return;
+        currentBatchFilter = filterBtn.dataset.batchFilter || 'ALL';
+        dsBatchSummary.querySelectorAll('.batch-filter-btn').forEach(b => b.classList.remove('active'));
+        filterBtn.classList.add('active');
+        expandedBatchIdx = null;
+        renderBatchTable();
+      });
+
+      dsBatchSummary.addEventListener('input', e => {
+        if (e.target && e.target.id === 'batch-search-input') {
+          currentBatchQuery = e.target.value || '';
+          expandedBatchIdx = null;
+          renderBatchTable();
+        }
+      });
+    }
+
+    // Interactive Card & Batch Table Delegated Events (Copy, Row Expand, Inline Golden Record Save)
     const dsCardsContainer = document.querySelector('#ds-cards-container');
     if (dsCardsContainer) {
-      dsCardsContainer.addEventListener('click', e => {
+      dsCardsContainer.addEventListener('click', async e => {
+        // 1. Copy Buttons (HTTPS + HTTP fallback)
         const copyBtn = e.target.closest('.btn-copy');
         if (copyBtn) {
           const text = copyBtn.dataset.copyText;
-          if (text) {
-            navigator.clipboard.writeText(text).then(() => {
-              const original = copyBtn.textContent;
-              copyBtn.textContent = '✓ Kopyalandı!';
-              copyBtn.classList.add('copied');
-              setTimeout(() => {
-                copyBtn.textContent = original;
-                copyBtn.classList.remove('copied');
-              }, 2000);
-              showToast('Panoya kopyalandı.');
-            }).catch(() => {
-              showToast('Kopyalama başarısız oldu.', true);
-            });
+          if (!text) {
+            showToast('Kopyalanacak metin bulunamadı.', true);
+            return;
+          }
+          const ok = await copyToClipboard(text);
+          if (ok) {
+            const original = copyBtn.textContent;
+            copyBtn.textContent = copyBtn.classList.contains('btn-copy-mini') ? '✓' : '✓ Kopyalandı!';
+            copyBtn.classList.add('copied');
+            setTimeout(() => {
+              copyBtn.textContent = original;
+              copyBtn.classList.remove('copied');
+            }, 1800);
+            showToast('Panoya kopyalandı.');
+          } else {
+            showToast('Kopyalama başarısız oldu.', true);
           }
           return;
         }
 
+        // 1b. Batch Table Row Expand / Collapse (on-demand single detail drawer)
+        const detailBtn = e.target.closest('.btn-batch-detail');
+        const clickedBatchRow = !e.target.closest('.batch-detail-row') && !e.target.closest('a')
+          ? e.target.closest('.batch-row')
+          : null;
+        const toggleSource = detailBtn || clickedBatchRow;
+        if (toggleSource) {
+          const idx = Number(toggleSource.dataset.batchIdx);
+          if (!Number.isNaN(idx)) {
+            expandedBatchIdx = (expandedBatchIdx === idx) ? null : idx;
+            renderBatchTable();
+          }
+          return;
+        }
+
+        // 2. Catalog Detected MPN Chip
         const chipBtn = e.target.closest('.btn-mpn-chip');
         if (chipBtn) {
           const fn = chipBtn.dataset.filename;
@@ -2506,42 +3830,290 @@
           }
           return;
         }
+
+        // 3. Add Spec Row in inline verify drawer
+        const addSpecBtn = e.target.closest('.btn-add-spec-row');
+        if (addSpecBtn) {
+          const cardIdx = addSpecBtn.dataset.cardIdx;
+          const containerElem = document.querySelector(`#verify-specs-container-${cardIdx}`);
+          if (containerElem) {
+            const emptyHint = containerElem.querySelector('.specs-empty-hint');
+            if (emptyHint) emptyHint.remove();
+            const newRow = document.createElement('div');
+            newRow.className = 'specs-edit-row';
+            newRow.style = 'display:flex;gap:8px;align-items:center;margin-bottom:6px;';
+            newRow.innerHTML = `
+              <input type="text" class="edit-spec-key" placeholder="Özellik Anahtarı (örn: package)" style="flex:1;max-width:190px;font-size:12px;padding:5px 8px;border:1px solid var(--gray-300);border-radius:4px;background:#f9fafb;">
+              <input type="text" class="edit-spec-val" placeholder="Değer" style="flex:2;font-size:12px;padding:5px 8px;border:1px solid var(--gray-300);border-radius:4px;">
+              <button type="button" class="btn-remove-spec-row" style="background:transparent;border:none;color:var(--gray-500);cursor:pointer;font-size:14px;" title="Kaldır" aria-label="Satırı kaldır">✕</button>
+            `;
+            containerElem.appendChild(newRow);
+            const keyInput = newRow.querySelector('.edit-spec-key');
+            if (keyInput) keyInput.focus();
+          }
+          return;
+        }
+
+        // 4. Remove Spec Row
+        const removeSpecBtn = e.target.closest('.btn-remove-spec-row');
+        if (removeSpecBtn) {
+          const row = removeSpecBtn.closest('.specs-edit-row');
+          if (row) row.remove();
+          return;
+        }
+
+        // 5. Save Golden Record
+        const saveGoldenBtn = e.target.closest('.btn-save-golden');
+        if (saveGoldenBtn) {
+          const cardIdx = saveGoldenBtn.dataset.cardIdx;
+          const pn = saveGoldenBtn.dataset.pn;
+          const activeAnalyses = lastDsAnalyses;
+          const matSelect = document.querySelector(`#verify-mat-${cardIdx}`);
+          const counterInput = document.querySelector(`#verify-counter-${cardIdx}`);
+          const notesInput = document.querySelector(`#verify-notes-${cardIdx}`);
+          const feedbackElem = document.querySelector(`#verify-feedback-${cardIdx}`);
+
+          const materialType = matSelect ? matSelect.value : '';
+          if (!materialType) {
+            showToast('Lütfen geçerli bir malzeme tipi seçin.', true);
+            if (matSelect) matSelect.focus();
+            return;
+          }
+          const serialCounter = counterInput ? counterInput.value.trim() : '';
+          const notes = notesInput ? notesInput.value.trim() : '';
+
+          const specs = {};
+          const specRows = document.querySelectorAll(`#verify-specs-container-${cardIdx} .specs-edit-row`);
+          specRows.forEach(r => {
+            const k = r.querySelector('.edit-spec-key') ? r.querySelector('.edit-spec-key').value.trim() : '';
+            const v = r.querySelector('.edit-spec-val') ? r.querySelector('.edit-spec-val').value.trim() : '';
+            if (k && v) specs[k] = v;
+          });
+
+          saveGoldenBtn.disabled = true;
+          saveGoldenBtn.innerHTML = '<span>⏳ Kaydediliyor...</span>';
+          if (feedbackElem) feedbackElem.textContent = '';
+
+          try {
+            const resp = await fetch('/api/components/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                part_number: pn,
+                material_type: materialType,
+                serial_counter: serialCounter || null,
+                specs: specs,
+                notes: notes,
+              }),
+            });
+            const result = await parseJsonSafe(resp);
+            if (!resp.ok) throw new Error(result.detail || 'Onay kaydı başarısız oldu.');
+
+            const comp = result.component;
+
+            // Re-render from the saved record so codes, warnings and copy actions agree.
+            const target = activeAnalyses[Number(cardIdx)];
+            if (activeAnalyses === lastDsAnalyses && target && comp) {
+              Object.assign(target, comp, {
+                suggested_erp_code: comp.erp_code, suggested_erp_template: comp.erp_code,
+                dictionary_gaps: [], erp_status: 'Onaylı', erp_complete: true,
+                resolution_source: 'verified_human', analysis_method: 'memory_cache',
+                raw_specs: comp.specs, inferred_mounting: comp.specs.mounting || '',
+                is_catalog: false, is_sibling_family: false, error: null, llm_status: 'standby',
+                datasheet_research: {},
+              });
+              renderDatasheetResults({ analyses: activeAnalyses });
+            }
+
+            showToast(`'${pn}' başarıyla onaylandı ve Kalıcı Hafızaya (Golden Record) kaydedildi.`);
+            if (feedbackElem) {
+              feedbackElem.style.color = '#15803d';
+              feedbackElem.textContent = '✓ Onaylı Kayıt Kaydedildi!';
+            }
+            refreshSystemStatus();
+            const libSec = document.querySelector('#component-library-section');
+            if (libSec && libSec.style.display !== 'none') {
+              const f = getLibraryFilterState();
+              loadComponentLibrary(f.q, f.verifiedOnly, f.mat);
+            }
+          } catch (err) {
+            showToast(err.message || 'Onaylama hatası oluştu.', true);
+            if (feedbackElem) {
+              feedbackElem.style.color = 'var(--deka-red)';
+              feedbackElem.textContent = err.message;
+            }
+          } finally {
+            saveGoldenBtn.disabled = false;
+            saveGoldenBtn.innerHTML = '<span>💾</span><span>Onayla ve Hafızaya Kaydet (Golden Record)</span>';
+          }
+          return;
+        }
+      });
+    }
+
+    // Fetch-based Excel download with friendly TTL-expiry error handling
+    const dsDownloadLink = document.querySelector('#ds-download-link');
+    if (dsDownloadLink) {
+      dsDownloadLink.addEventListener('click', e => {
+        e.preventDefault();
+        const url = dsDownloadLink.dataset.downloadUrl;
+        if (!url) return;
+        triggerExcelDownload(url, 'Datasheet_ERP_Esleme_Raporu.xlsx');
+      });
+    }
+    const bomDownloadLink = document.querySelector('#download-link');
+    if (bomDownloadLink) {
+      bomDownloadLink.addEventListener('click', e => {
+        e.preventDefault();
+        const url = bomDownloadLink.getAttribute('href');
+        triggerExcelDownload(url, 'Hata_ve_Kiyaslama_Raporu.xlsx');
+      });
+    }
+
+    // Toggle & Manage Component Library Section
+    const btnToggleLib = document.querySelector('#btn-toggle-library');
+    const libSection = document.querySelector('#component-library-section');
+    const btnCloseLib = document.querySelector('#btn-close-library');
+    const libSearchInput = document.querySelector('#lib-search-input');
+    const libMatFilter = document.querySelector('#lib-mat-filter');
+    const libVerifiedOnly = document.querySelector('#lib-verified-only');
+    const libRefreshBtn = document.querySelector('#lib-refresh-btn');
+
+    if (btnToggleLib && libSection) {
+      btnToggleLib.addEventListener('click', () => {
+        const isHidden = libSection.style.display === 'none';
+        libSection.style.display = isHidden ? 'block' : 'none';
+        if (isHidden) {
+          const f = getLibraryFilterState();
+          loadComponentLibrary(f.q, f.verifiedOnly, f.mat);
+          libSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    }
+
+    if (btnCloseLib && libSection) {
+      btnCloseLib.addEventListener('click', () => {
+        libSection.style.display = 'none';
+      });
+    }
+
+    let searchTimer = null;
+    if (libSearchInput) {
+      libSearchInput.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+          const f = getLibraryFilterState();
+          loadComponentLibrary(f.q, f.verifiedOnly, f.mat);
+        }, 250);
+      });
+    }
+
+    if (libMatFilter) {
+      libMatFilter.addEventListener('change', () => {
+        const f = getLibraryFilterState();
+        loadComponentLibrary(f.q, f.verifiedOnly, f.mat);
+      });
+    }
+
+    if (libVerifiedOnly) {
+      libVerifiedOnly.addEventListener('change', () => {
+        const f = getLibraryFilterState();
+        loadComponentLibrary(f.q, f.verifiedOnly, f.mat);
+      });
+    }
+
+    if (libRefreshBtn) {
+      libRefreshBtn.addEventListener('click', () => {
+        const f = getLibraryFilterState();
+        loadComponentLibrary(f.q, f.verifiedOnly, f.mat);
+      });
+    }
+
+    // Delegated actions inside library table
+    const libTableBody = document.querySelector('#lib-table-body');
+    if (libTableBody) {
+      libTableBody.addEventListener('click', async e => {
+        const analyzeBtn = e.target.closest('.btn-lib-analyze');
+        if (analyzeBtn) {
+          const pn = analyzeBtn.dataset.pn;
+          if (pn && !isAnalyzing) {
+            if (dsMpnInput) dsMpnInput.value = pn;
+            runMpnOnlyAnalysis(pn);
+          }
+          return;
+        }
+
+        const delBtn = e.target.closest('.btn-lib-delete');
+        if (delBtn) {
+          const pn = delBtn.dataset.pn;
+          if (pn && confirm(`'${pn}' bileşenini hafızadan silmek istediğinize emin misiniz?`)) {
+            try {
+              const resp = await fetch(`/api/components?part_number=${encodeURIComponent(pn)}`, { method: 'DELETE' });
+              const resData = await parseJsonSafe(resp);
+              if (!resp.ok || !resData.deleted) {
+                throw new Error(resData.detail || 'Kayıt hafızadan silinemedi.');
+              }
+              showToast(`'${pn}' hafızadan silindi.`);
+              const f = getLibraryFilterState();
+              loadComponentLibrary(f.q, f.verifiedOnly, f.mat);
+              refreshSystemStatus();
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          }
+          return;
+        }
       });
     }
 
     window.applyDetectedMpn = function(filename, mpn) {
+      if (!mpn) return;
+      const hasMatchingPdf = Array.isArray(dsSelected.pdfs) && dsSelected.pdfs.some(f => f && f.name === filename);
+      if (!hasMatchingPdf) {
+        if (dsMpnInput) dsMpnInput.value = mpn;
+        if (!isAnalyzing) {
+          showToast(`'${mpn}' için analiz başlatılıyor...`);
+          runMpnOnlyAnalysis(mpn);
+        }
+        return;
+      }
       dsSelected.pnMap[filename] = mpn;
       renderPdfList();
       showToast(`'${filename}' için '${mpn}' kodu seçildi. Yeniden analiz edebilirsiniz.`);
       document.querySelector('#view-datasheet').scrollIntoView({ behavior: 'smooth' });
     };
 
-    window.copyText = function(text, btnId) {
-      if (!text) return;
-      navigator.clipboard.writeText(text).then(() => {
-        const btn = document.getElementById(btnId);
-        if (btn) {
-          const original = btn.textContent;
-          btn.textContent = '✓ Kopyalandı!';
-          btn.classList.add('copied');
-          setTimeout(() => {
-            btn.textContent = original;
-            btn.classList.remove('copied');
-          }, 2000);
-        }
-        showToast('Panoya kopyalandı.');
-      }).catch(() => {
-        showToast('Kopyalama başarısız oldu.', true);
-      });
-    };
-
     document.querySelector('#ds-new-run').addEventListener('click', () => {
       document.querySelector('#ds-results').classList.remove('show');
+      document.querySelector('#ds-cards-container').innerHTML = '';
+      lastDsAnalyses = [];
+      expandedBatchIdx = null;
+      currentBatchFilter = 'ALL';
+      currentBatchQuery = '';
+      const batchStrip = document.querySelector('#ds-batch-summary');
+      if (batchStrip) {
+        batchStrip.style.display = 'none';
+        batchStrip.innerHTML = '';
+      }
+      if (dsMpnInput) dsMpnInput.value = '';
+      dsSelected = { pdfs: [], pnMap: {}, matMap: {}, rulesFile: null };
+      if (dsPdfInput) dsPdfInput.value = '';
+      if (dsRulesInput) dsRulesInput.value = '';
+      if (dsRulesName) dsRulesName.textContent = '';
+      if (dsRulesClear) dsRulesClear.style.display = 'none';
+      if (dsRulesPill) {
+        dsRulesPill.textContent = 'Varsayılan DEKA Kuralları Yüklü';
+        dsRulesPill.className = 'pill pill-uygun';
+      }
+      renderPdfList();
       document.querySelector('#view-datasheet').scrollIntoView({ behavior: 'smooth' });
     });
 
+    // Initial load: refresh system status & memory statistics
+    refreshSystemStatus();
+
     // Hide Datasheet tab automatically if datasheet module is disabled on lightweight portal branch
-    fetch('/api/health/llm').then(r => r.json()).then(info => {
+    fetch('/api/health/llm').then(r => parseJsonSafe(r)).then(info => {
       if (info && info.datasheet_enabled === false) {
         const dsTabBtn = document.querySelector('#tab-btn-datasheet');
         if (dsTabBtn) dsTabBtn.style.display = 'none';
