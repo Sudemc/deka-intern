@@ -99,6 +99,25 @@ _COLOR_MAP = {
     "turuncu": "ORANGE",
 }
 
+_OSRAM_LED_COLOR_PREFIXES = {
+    "la": "AMBER",
+    "ly": "YELLOW",
+    "lr": "RED",
+    "ls": "RED",
+    "lo": "ORANGE",
+    "lg": "GREEN",
+    "lb": "BLUE",
+    "lw": "WHITE",
+}
+
+_OSRAM_LED_CODE_RE = re.compile(
+    r"(?<![a-z0-9])(l[ayrsogbw])[\s.\-]([a-z]\d[a-z0-9]{1,6})(?![a-z0-9])"
+)
+
+_LED_CONTEXT_RE = re.compile(
+    r"\b(?:led|leds|osram|topled|synios|oslon|smartled|pointled|plcc|bin)\b"
+)
+
 
 @dataclass(frozen=True)
 class ElectricalSpecs:
@@ -648,25 +667,37 @@ def _extract_category(text: str) -> str | None:
     return None
 
 
-def _extract_colors(text: str) -> frozenset[str]:
+def extract_led_colors(text: str, *, assume_led: bool = False) -> frozenset[str]:
+    """Extract normalized LED/component colors from explicit words or Osram LED code prefixes."""
+    if not text:
+        return frozenset()
+    clean = " ".join(text.split()).casefold()
     cols: set[str] = set()
     for match in re.finditer(
         r"\b(red|kırmızı|kirmizi|green|yeşil|yesil|yellow|sarı|sari|blue|mavi|white|beyaz|amber|orange|turuncu)\b",
-        text,
+        clean,
     ):
         word = match.group(1)
         if word in _COLOR_MAP:
             cols.add(_COLOR_MAP[word])
+    if cols:
+        return frozenset(cols)
+    if assume_led or _LED_CONTEXT_RE.search(clean):
+        for match in _OSRAM_LED_CODE_RE.finditer(clean):
+            mapped = _OSRAM_LED_COLOR_PREFIXES.get(match.group(1))
+            if mapped:
+                cols.add(mapped)
     return frozenset(cols)
 
 
+def _extract_colors(text: str) -> frozenset[str]:
+    return extract_led_colors(text)
+
+
 def _extract_color(text: str) -> str | None:
-    match = re.search(
-        r"\b(red|kırmızı|kirmizi|green|yeşil|yesil|yellow|sarı|sari|blue|mavi|white|beyaz|amber|orange|turuncu)\b",
-        text,
-    )
-    if match and match.group(1) in _COLOR_MAP:
-        return _COLOR_MAP[match.group(1)]
+    cols = _extract_colors(text)
+    if cols:
+        return next(iter(sorted(cols)))
     return None
 
 

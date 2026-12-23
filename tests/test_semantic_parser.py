@@ -169,6 +169,32 @@ def test_minimum_voltage_specification_satisfied_by_higher_erp_voltage():
     issues_200v = compare_descriptions("1210B473K631NT 47nF - 200V üzeri olmalı.", "SMD 1210 Package, 47nF, 630V", mpn_matched=True)
     assert issues_200v == []
 
+
+def test_osram_led_color_prefix_inference_and_non_led_guards():
+    from bom_enricher.semantic_parser import compare_descriptions, parse_specs_set
+
+    assert "YELLOW" in parse_specs_set("LED LY.G6SP.02 (8D5F-G3R3-56) AECQ").colors
+    assert "AMBER" in parse_specs_set("LED LA.G6SP.02 (8E5F-G3R3-24) AECQ").colors
+    assert "AMBER" in parse_specs_set("LED LA.A67F (AABB-3A4B-24) AECQ").colors
+    assert "RED" in parse_specs_set("LED LS-G6SP AECQ").colors
+
+    # Non-LED components must NOT trigger false color extraction
+    assert not parse_specs_set("Inductor LB2012T100K 10uH").colors
+    assert not parse_specs_set("RES LR1206 0.1R 1%").colors
+    assert not parse_specs_set("IC Audio Amp LA4425").colors
+    assert not parse_specs_set("OPAMP LM2903BYDT SOIC-8").colors
+
+    # Explicit color word takes precedence over Osram prefix
+    assert parse_specs_set("Amber LED LS-G6SP").colors == frozenset({"AMBER"})
+
+    issues = compare_descriptions(
+        "LED LY.G6SP.02 (8D5F-G3R3-56) AECQ",
+        "SMD 6-SMD, Amber, BIN: 5F, Q65113A6948, AEC-Q102, Osram",
+        mpn_matched=False,
+    )
+    assert any("Renk farklı" in i for i in issues), f"Expected color conflict, got: {issues}"
+
+
     # But if ERP provides LOWER voltage (e.g. 25V < 35V), it MUST still trigger contradiction
     issues_lower = compare_descriptions("47uF - 35V ve üzeri olmalı", "SMD Aluminium Elec., 47uF, 25V", mpn_matched=True)
     assert any("Voltaj farklı" in iss for iss in issues_lower)

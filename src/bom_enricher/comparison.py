@@ -28,7 +28,7 @@ from .excel_io import (
     split_references,
     validate_reference_tokens,
 )
-from .semantic_parser import compare_descriptions, normalize_code_key, normalize_mounting
+from .semantic_parser import compare_descriptions, extract_led_colors, normalize_code_key, normalize_mounting
 
 
 OUTPUT_HEADERS = (
@@ -64,6 +64,7 @@ def _classify_severity(issues: list[str]) -> str:
         "TH/SMD ile Description",
         "Kart Ön Eki",
         "LED ve Renkler",
+        "Renk farklı",
         "Kritik Değer",
     )
     for issue in issues:
@@ -1480,6 +1481,23 @@ def _reconcile_cross_component_references(report: list[dict[str, str]]) -> None:
                 r_row["Hata/Uyarı Durumu"] = "; ".join(dict.fromkeys(r_issues))
 
 
+def _record_led_colors(rec: PartRecord) -> frozenset[str]:
+    """Infer LED colors for a record from its description first, then part number when LED."""
+    desc_colors = extract_led_colors(rec.description)
+    if desc_colors:
+        return desc_colors
+    ref_types = {_ref_base_component(r)[2] for r in _split_refs(rec.reference) if r} if rec.reference else set()
+    is_led = (
+        bool(ref_types & {"LED", "LD"})
+        or "led" in (rec.material_type or "").casefold()
+        or "led" in (rec.description or "").casefold()
+    )
+    if not is_led:
+        return frozenset()
+    pn_text = " ".join(c for c in (rec.part_number, *rec.all_codes) if c)
+    return extract_led_colors(pn_text, assume_led=True)
+
+
 def _specs_compatible(rec1: PartRecord, rec2: PartRecord) -> bool:
     """Check if two part records have compatible specs for split aggregation."""
     # 1. Component type compatibility from references
@@ -1495,6 +1513,12 @@ def _specs_compatible(rec1: PartRecord, rec2: PartRecord) -> bool:
         m2 = normalize_mounting(rec2.mounting)
         if m1 and m2 and m1 != m2:
             return False
+
+    # 2b. LED color compatibility (prevents merging distinct colors like Osram LA Amber vs LY Yellow)
+    col1 = _record_led_colors(rec1)
+    col2 = _record_led_colors(rec2)
+    if col1 and col2 and not (col1 & col2):
+        return False
 
     # 3. Description compatibility via semantic parser
     if rec1.description and rec2.description:
@@ -1581,7 +1605,7 @@ def _reconcile_split_rows(
                     o_codes = set(other_c.all_codes) | ({other_c.part_number} if other_c.part_number else set())
                     o_codes_norm = {_normalize_code(c) for c in o_codes if c}
                     code_match = bool(e_codes_norm & o_codes_norm)
-                    specs_match = _specs_compatible(c_matched, other_c) or _specs_compatible(e_matched, other_c)
+                    specs_match = _specs_compatible(c_matched, other_c) and _specs_compatible(e_matched, other_c)
                     if code_match or specs_match:
                         merged_refs = sorted(crefs | o_refs)
                         other_q = parse_numeric_qty(other_c.qty) if other_c.qty else None
@@ -1628,7 +1652,7 @@ def _reconcile_split_rows(
                     oe_codes = set(other_e.all_codes) | ({other_e.part_number} if other_e.part_number else set())
                     oe_codes_norm = {_normalize_code(c) for c in oe_codes if c}
                     code_match = bool(c_codes_norm & oe_codes_norm)
-                    specs_match = _specs_compatible(c_matched, other_e) or _specs_compatible(e_matched, other_e)
+                    specs_match = _specs_compatible(c_matched, other_e) and _specs_compatible(e_matched, other_e)
                     if code_match or specs_match:
                         merged_refs = sorted(erefs | oe_refs)
                         other_q = parse_numeric_qty(other_e.qty) if other_e.qty else None
@@ -2132,7 +2156,15 @@ def compare_workbooks(
                     issues.append(f"Montaj Tipi Çelişkisi (Müşteri: {customer_mounting}, ERP: {erp_mounting})")
 
             # 5. Semantik Açıklama ve Teknik Değer Kıyaslaması
-            issues.extend(compare_descriptions(customer_value, erp_description, mpn_matched=pn_matches))
+            desc_issues = compare_descriptions(customer_value, erp_description, mpn_matched=pn_matches)
+            issues.extend(desc_issues)
+            if not pn_matches and not any("Renk farklı" in i for i in desc_issues):
+                c_cols = _record_led_colors(customer_record)
+                e_cols = _record_led_colors(erp_record)
+                if c_cols and e_cols and not (c_cols & e_cols):
+                    issues.append(
+                        f"Açıklama Çelişkisi (Renk farklı: Müşteri {next(iter(sorted(c_cols)))}, ERP {next(iter(sorted(e_cols)))})"
+                    )
 
         if erp_record:
             if customer_record and customer_record.material_type and erp_record.material_type:

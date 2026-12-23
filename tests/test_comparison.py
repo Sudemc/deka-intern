@@ -1526,3 +1526,57 @@ def test_non_mirror_prefixes_ending_in_l_and_r_are_not_falsely_paired(tmp_path):
         assert row["Durum"] == "UYGUN", f"Unexpected false L/R pairing on {row['Part Number']}: {row['Hata/Uyarı Durumu']}"
 
 
+def test_different_led_color_mpns_la_vs_ly_not_silently_merged_in_split_rows(tmp_path):
+    """ERP merging customer Amber (LA.G6SP.02) and Yellow (LY.G6SP.02) LEDs under LA G6SP.02 must flag HATA."""
+    f_fog = tmp_path / "Fog1.xlsx"
+    f_turn = tmp_path / "TurnRev1.xlsx"
+    erp_file = tmp_path / "BOMT01.xlsx"
+
+    _write_book(f_fog, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["LA.G6SP.02", "LED LA.G6SP.02 (8E5F-G3R3-24) AECQ", 3, "LED1, LED2, LED3"],
+        ["AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 3, "C1, C2, C3"],
+    ])
+    _write_book(f_turn, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["LY.G6SP.02", "LED LY.G6SP.02 (8D5F-G3R3-56) AECQ", 3, "LED7, LED8, LED9"],
+        ["AC0603KPX7R9BB102", "CAP 1nF 50V 0603", 3, "C31, C32, C33"],
+    ])
+    _write_book(erp_file, "BOMT01", ["Part Number", "Value", "Qty", "Part"], [
+        ["LA G6SP.02 BIN: 5F", "SMD 6-SMD, Amber, BIN: 5F, Q65113A6948, AEC-Q102, Osram", 6,
+         "F1_LED1, F1_LED2, F1_LED3, TR1_LED7, TR1_LED8, TR1_LED9"],
+        ["AC0603KPX7R9BB102", "SMD 0603 Package, 1000pF, 50V, X7R", 6,
+         "F1_C1, F1_C2, F1_C3, TR1_C31, TR1_C32, TR1_C33"],
+    ])
+
+    res = compare_workbooks([f_fog, f_turn], erp_file)
+    by_pn = {r["Part Number"]: r for r in res.rows}
+
+    assert by_pn["AC0603KPX7R9BB102"]["Durum"] == "UYGUN"
+    assert "LA.G6SP.02" in by_pn and "LY.G6SP.02" in by_pn, f"Expected separate LA & LY rows, got: {list(by_pn)}"
+    assert by_pn["LA.G6SP.02"]["Durum"] == "HATA"
+    assert by_pn["LA.G6SP.02"]["Müşteri Qty"] == "3"
+    assert by_pn["LA.G6SP.02"]["ERP Qty"] == "6"
+    assert "LY.G6SP.02" in by_pn["LA.G6SP.02"]["Hata/Uyarı Durumu"]
+    assert by_pn["LY.G6SP.02"]["Durum"] == "HATA"
+    assert "Sistemde Yok" in by_pn["LY.G6SP.02"]["Hata/Uyarı Durumu"]
+    assert "LA.G6SP.02" in by_pn["LY.G6SP.02"]["Hata/Uyarı Durumu"]
+
+
+def test_direct_refdes_match_la_vs_ly_led_color_conflict_is_hata(tmp_path):
+    """Direct RefDes pairing of LY.G6SP.02 (Yellow) against LA G6SP.02 (Amber) must classify as HATA."""
+    cust = tmp_path / "cust_led.xlsx"
+    erp = tmp_path / "erp_led.xlsx"
+    _write_book(cust, "E-BOM", ["Part Number", "Description", "Quantity", "Designator"], [
+        ["LY.G6SP.02", "SMD 6-SMD LED AECQ", 2, "LED1, LED2"],
+    ])
+    _write_book(erp, "BOMT01", ["Part Number", "Value", "Qty", "Part"], [
+        ["LA G6SP.02 BIN: 5F", "SMD 6-SMD, Amber, BIN: 5F, Osram", 2, "LED1, LED2"],
+    ])
+
+    res = compare_workbooks(cust, erp)
+    assert len(res.rows) == 1
+    row = res.rows[0]
+    assert row["Durum"] == "HATA"
+    assert "Renk farklı" in row["Hata/Uyarı Durumu"]
+
+
+
